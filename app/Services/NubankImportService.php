@@ -40,7 +40,7 @@ class NubankImportService
         private readonly StatementClassifier $classifier,
         private readonly SalaryCredit $salaryCredit,
         private readonly InvestmentService $investments,
-        private readonly ThirdPartyReimbursement $reimbursement,
+        private readonly ThirdPartyPurchases $thirdParty,
     ) {}
 
     /**
@@ -164,11 +164,33 @@ class NubankImportService
                 continue;
             }
 
-            // Devolução de compra feita para outra pessoa: a compra está fora dos
-            // cálculos, então este dinheiro também fica.
-            if ($this->reimbursement->matches($transaction)) {
+            // Entre duas contas próprias rastreadas o dinheiro só troca de lugar.
+            // Vinda de conta própria não rastreada, segue adiante como receita.
+            if ($this->classifier->isInternalTransfer($transaction)) {
                 $this->result->confirmed++;
-                $this->line('  ✓ Devolução de compra de terceiro: R$ '.$this->money($amount)." em {$date}");
+                $this->line('  ⇄ Transferência entre contas próprias: R$ '.$this->money(abs($amount))." em {$date}");
+
+                continue;
+            }
+
+            // Devolução de compra de terceiro: entra ligada à compra, como
+            // reembolso, e não como receita — ela repõe a parcela da fatura.
+            $purchase = $this->thirdParty->purchaseForCredit($transaction);
+
+            if ($purchase !== null) {
+                $candidates[] = [
+                    'model' => VariableIncome::class,
+                    'date' => $date,
+                    'amount' => round($amount, 2),
+                    'attributes' => [
+                        'description' => $description,
+                        'amount' => round($amount, 2),
+                        'received_at' => $date,
+                        'kind' => VariableIncome::KIND_REIMBURSEMENT,
+                    ],
+                    'identifier' => $identifier,
+                    'reimburses' => $purchase,
+                ];
 
                 continue;
             }
@@ -405,7 +427,15 @@ class NubankImportService
 
             foreach (array_slice($pending, 0, $deficit) as $candidate) {
                 if (! $this->options->dryRun) {
-                    $model::create($candidate['attributes'] + ['identifier' => $candidate['identifier']]);
+                    $created = $model::create($candidate['attributes'] + ['identifier' => $candidate['identifier']]);
+
+                    if (isset($candidate['reimburses'])) {
+                        $this->thirdParty->link($created, $candidate['reimburses']);
+                    }
+                }
+
+                if (isset($candidate['reimburses'])) {
+                    $this->line("  ↩ Reembolso de {$candidate['reimburses']->third_party_name} ligado a {$candidate['reimburses']->description}");
                 }
 
                 $this->result->entries[] = [

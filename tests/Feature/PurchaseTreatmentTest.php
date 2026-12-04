@@ -11,10 +11,10 @@ use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
- * Compra feita no cartão para outra pessoa, que devolve o valor: fica registrada
- * para consulta, mas não pesa em nenhum cálculo do mês a mês.
+ * Os três tratamentos de uma compra: do titular, de terceiro (fica na fatura,
+ * com a devolução à parte) e ignorada (registrada, fora de qualquer cálculo).
  */
-class PurchaseOutsideCalculationsTest extends TestCase
+class PurchaseTreatmentTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -29,7 +29,7 @@ class PurchaseOutsideCalculationsTest extends TestCase
         $this->card = CreditCard::create(['name' => 'Caixa - Visa', 'closing_day' => 22, 'due_day' => 1]);
     }
 
-    public function test_it_stays_out_of_every_bill_while_the_others_stay_in(): void
+    public function test_an_ignored_purchase_stays_out_of_every_bill_while_the_others_stay_in(): void
     {
         $this->purchase('COMPRA PARA TERCEIRO', 5060.00, 10, excluded: true);
         $this->purchase('MERCADO', 300.00, 3);
@@ -43,16 +43,29 @@ class PurchaseOutsideCalculationsTest extends TestCase
         $this->assertSame(['MERCADO'], $service->cardExpensesForMonth(now()->parse('2026-12-01'))->pluck('description')->all());
     }
 
-    public function test_it_is_still_listed_and_marked(): void
+    public function test_a_third_party_purchase_stays_in_the_bill(): void
     {
-        $this->purchase('COMPRA PARA TERCEIRO', 5060.00, 10, excluded: true);
+        $this->purchase('MURILO FISCHER', 5060.00, 10)->update(['third_party_name' => 'Vanilda']);
 
-        $this->unlocked()->get('/purchases')
-            ->assertSee('COMPRA PARA TERCEIRO')
-            ->assertSee('Fora dos cálculos');
+        $december = app(ProjectionService::class)->cardExpensesForMonth(now()->parse('2026-12-01'));
+
+        $this->assertSame(['MURILO FISCHER'], $december->pluck('description')->all());
+        $this->assertSame('Vanilda', $december->first()['third_party_name']);
+        $this->assertEquals(506.00, $december->first()['amount']);
     }
 
-    public function test_the_form_turns_it_on_and_off(): void
+    public function test_both_are_still_listed_and_marked(): void
+    {
+        $this->purchase('COMPRA IGNORADA', 100.00, 1, excluded: true);
+        $this->purchase('MURILO FISCHER', 5060.00, 10)->update(['third_party_name' => 'Vanilda']);
+
+        $this->unlocked()->get('/purchases')
+            ->assertSee('COMPRA IGNORADA')
+            ->assertSee('Ignorada')
+            ->assertSee('De Vanilda');
+    }
+
+    public function test_the_form_switches_between_the_three_treatments(): void
     {
         $purchase = $this->purchase('COMPRA PARA TERCEIRO', 5060.00, 10);
         $fields = [
@@ -63,11 +76,35 @@ class PurchaseOutsideCalculationsTest extends TestCase
             'purchased_at' => '2026-10-23',
         ];
 
-        $this->unlocked()->put("/purchases/{$purchase->id}", $fields + ['excluded_from_projection' => '1']);
-        $this->assertTrue($purchase->refresh()->excluded_from_projection);
+        $this->unlocked()->put("/purchases/{$purchase->id}", $fields + ['treatment' => 'ignored', 'third_party_name' => 'Vanilda']);
+        $purchase->refresh();
+        $this->assertTrue($purchase->excluded_from_projection);
+        $this->assertNull($purchase->third_party_name);
+
+        $this->unlocked()->put("/purchases/{$purchase->id}", $fields + ['treatment' => 'third_party', 'third_party_name' => ' Vanilda ', 'expect_reimbursement' => '1']);
+        $purchase->refresh();
+        $this->assertFalse($purchase->excluded_from_projection);
+        $this->assertSame('Vanilda', $purchase->third_party_name);
+        $this->assertTrue($purchase->expect_reimbursement);
 
         $this->unlocked()->put("/purchases/{$purchase->id}", $fields);
-        $this->assertFalse($purchase->refresh()->excluded_from_projection);
+        $purchase->refresh();
+        $this->assertSame(CreditCardPurchase::TREATMENT_OWN, $purchase->treatment());
+        $this->assertFalse($purchase->expect_reimbursement);
+    }
+
+    public function test_a_third_party_purchase_needs_the_name(): void
+    {
+        $purchase = $this->purchase('MURILO FISCHER', 5060.00, 10);
+
+        $this->unlocked()->put("/purchases/{$purchase->id}", [
+            'credit_card_id' => $this->card->id,
+            'description' => 'MURILO FISCHER',
+            'total_amount' => 5060,
+            'installments' => 10,
+            'purchased_at' => '2026-10-23',
+            'treatment' => 'third_party',
+        ])->assertSessionHasErrors('third_party_name');
     }
 
     public function test_the_card_import_neither_duplicates_it_nor_clears_the_mark(): void

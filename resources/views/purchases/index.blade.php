@@ -67,7 +67,9 @@
                         <div class="fw-medium">
                             {{ $purchase->description }}
                             @if($purchase->excluded_from_projection)
-                                <span class="badge bg-light text-dark border ms-1" style="font-size:11px;">Fora dos cálculos</span>
+                                <span class="badge bg-light text-dark border ms-1" style="font-size:11px;">Ignorada</span>
+                            @elseif($purchase->third_party_name)
+                                <span class="badge bg-light text-dark border ms-1" style="font-size:11px;">De {{ $purchase->third_party_name }}</span>
                             @endif
                         </div>
                         @if($remaining > 0)

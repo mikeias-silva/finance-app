@@ -8,6 +8,7 @@ use App\Models\CreditCardPurchase;
 use App\Models\FixedExpense;
 use App\Models\InvestmentBox;
 use App\Models\InvestmentTransaction;
+use App\Models\PurchaseReimbursement;
 use App\Models\RecurringIncome;
 use App\Models\Salary;
 use App\Models\VariableExpense;
@@ -265,19 +266,49 @@ class NubankImportServiceTest extends TestCase
         $this->assertDatabaseHas('variable_expenses', ['description' => 'Compra no débito|POSTO BV LTDA', 'amount' => 100.00]);
     }
 
-    public function test_the_pix_returning_a_third_party_installment_is_not_income(): void
+    public function test_the_pix_returning_two_installments_is_linked_to_the_purchase_not_income(): void
+    {
+        $this->givenASalaryOf(5000.00);
+        $purchase = $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23');
+        $this->fakePluggy([$this->transaction('tx-vanilda', 1012.00, 'Transferência Recebida|Vanilda da Silva de Azevedo')]);
+
+        $this->import();
+
+        $income = VariableIncome::sole();
+        $this->assertSame(VariableIncome::KIND_REIMBURSEMENT, $income->kind);
+        $this->assertDatabaseHas('purchase_reimbursements', [
+            'credit_card_purchase_id' => $purchase->id,
+            'variable_income_id' => $income->id,
+            'amount' => 1012.00,
+        ]);
+    }
+
+    public function test_an_unnamed_pix_of_one_installment_is_still_recognized_by_value(): void
     {
         $this->givenASalaryOf(5000.00);
         $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23');
-        $this->fakePluggy([$this->transaction('tx-mae', 506.00, 'Transferência Recebida|MARIA')]);
+        $this->fakePluggy([$this->transaction('tx-1', 506.00, 'Transferência Recebida')]);
 
-        $result = $this->import();
+        $this->import();
 
-        $this->assertSame(0, VariableIncome::count());
-        $this->assertSame(1, $result->confirmed);
+        $this->assertSame(VariableIncome::KIND_REIMBURSEMENT, VariableIncome::sole()->kind);
+        $this->assertSame(1, PurchaseReimbursement::count());
     }
 
-    public function test_a_credit_of_another_value_is_still_income(): void
+    public function test_importing_again_does_not_link_the_reimbursement_twice(): void
+    {
+        $this->givenASalaryOf(5000.00);
+        $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23');
+        $this->fakePluggy([$this->transaction('tx-1', 1012.00, 'Transferência Recebida|Vanilda da Silva de Azevedo')]);
+
+        $this->import();
+        $this->import();
+
+        $this->assertSame(1, VariableIncome::count());
+        $this->assertSame(1, PurchaseReimbursement::count());
+    }
+
+    public function test_an_unnamed_credit_that_is_not_whole_installments_is_still_income(): void
     {
         $this->givenASalaryOf(5000.00);
         $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23');
@@ -285,7 +316,8 @@ class NubankImportServiceTest extends TestCase
 
         $this->import();
 
-        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1']);
+        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1', 'kind' => VariableIncome::KIND_INCOME]);
+        $this->assertSame(0, PurchaseReimbursement::count());
     }
 
     public function test_the_same_value_long_after_the_last_installment_is_income(): void
@@ -296,18 +328,40 @@ class NubankImportServiceTest extends TestCase
 
         $this->import();
 
-        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1']);
+        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1', 'kind' => VariableIncome::KIND_INCOME]);
     }
 
-    public function test_a_normal_purchase_of_the_same_installment_changes_nothing(): void
+    public function test_an_ignored_purchase_does_not_absorb_a_credit(): void
     {
         $this->givenASalaryOf(5000.00);
-        $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23', excluded: false);
+        $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23', treatment: CreditCardPurchase::TREATMENT_IGNORED);
         $this->fakePluggy([$this->transaction('tx-1', 506.00, 'Transferência Recebida|MARIA')]);
 
         $this->import();
 
-        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1']);
+        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1', 'kind' => VariableIncome::KIND_INCOME]);
+    }
+
+    public function test_a_transfer_from_an_own_tracked_account_is_neither_income_nor_expense(): void
+    {
+        $this->givenASalaryOf(5000.00);
+        $this->fakePluggy([$this->ownTransfer('tx-1', 300.00, bank: '0260')]);
+
+        $result = $this->import();
+
+        $this->assertSame(0, VariableIncome::count());
+        $this->assertSame(1, $result->confirmed);
+    }
+
+    public function test_a_transfer_from_an_own_untracked_account_is_income(): void
+    {
+        // O saldo credor devolvido na corrente da Caixa, mandado para o Nubank.
+        $this->givenASalaryOf(5000.00);
+        $this->fakePluggy([$this->ownTransfer('tx-1', 700.00, bank: '104')]);
+
+        $this->import();
+
+        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1', 'amount' => 700.00, 'kind' => VariableIncome::KIND_INCOME]);
     }
 
     public function test_a_salary_below_the_forecast_becomes_a_variable_expense(): void
@@ -505,16 +559,28 @@ class NubankImportServiceTest extends TestCase
         return app(NubankImportService::class)->import($options ?? new NubankImportOptions);
     }
 
-    private function givenAThirdPartyPurchase(string $purchasedAt, bool $excluded = true): void
+    private function givenAThirdPartyPurchase(string $purchasedAt, string $treatment = CreditCardPurchase::TREATMENT_THIRD_PARTY): CreditCardPurchase
     {
-        CreditCardPurchase::create([
+        return CreditCardPurchase::create([
             'credit_card_id' => CreditCard::create(['name' => 'Caixa - Visa', 'closing_day' => 22, 'due_day' => 1])->id,
-            'description' => 'COMPRA PARA TERCEIRO',
+            'description' => 'MURILO FISCHER',
             'total_amount' => 5060.00,
             'installments' => 10,
             'purchased_at' => $purchasedAt,
-            'excluded_from_projection' => $excluded,
+            'excluded_from_projection' => $treatment === CreditCardPurchase::TREATMENT_IGNORED,
+            'third_party_name' => $treatment === CreditCardPurchase::TREATMENT_THIRD_PARTY ? 'Vanilda' : null,
         ]);
+    }
+
+    /** Transferência do titular para ele mesmo, vinda do banco informado. */
+    private function ownTransfer(string $id, float $amount, string $bank): array
+    {
+        return $this->transaction($id, $amount, 'Transferência Recebida|MIKEIAS SILVA GOMES DE AZEVEDO') + [
+            'paymentData' => [
+                'payer' => ['routingNumber' => $bank, 'documentNumber' => ['value' => '123.456.789-00']],
+                'receiver' => ['routingNumber' => '260', 'documentNumber' => ['value' => '12345678900']],
+            ],
+        ];
     }
 
     private function givenASalaryOf(float $amount): void

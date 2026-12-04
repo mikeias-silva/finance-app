@@ -176,6 +176,10 @@
     .d3-box-track { display: block; height: 6px; border-radius: 3px; background: var(--d3-free); overflow: hidden; margin-bottom: 5px; }
     .d3-box-track > span { display: block; height: 100%; background: var(--d3-box); border-radius: 3px; }
 
+    /* ── Terceiros ── */
+    .d3-third-name { margin-top: 18px; }
+    .d3-third-next { white-space: nowrap; }
+
     /* ── Tabela ── */
     .d3-table-scroll { overflow-x: auto; margin-top: 10px; }
     .d3-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: .9375rem; }

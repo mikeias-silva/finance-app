@@ -76,7 +76,7 @@
             <div class="stat-icon"><i class="bi bi-cash-stack"></i></div>
             <div class="stat-label">Receita este mês</div>
             <div class="stat-value">
-                R${{ number_format($current['salary'] + $current['variable_income']->sum('amount') + $current['recurring_income']->sum('amount'), 0, ',', '.') }}
+                R${{ number_format($current['total_incomes'], 0, ',', '.') }}
             </div>
         </div>
     </div>
@@ -85,7 +85,7 @@
             <div class="stat-icon"><i class="bi bi-arrow-down-circle"></i></div>
             <div class="stat-label">Gastos este mês</div>
             <div class="stat-value">
-                R${{ number_format($current['card_expenses']->sum('amount') + $current['fixed_expenses']->sum('amount') + $current['variable_expenses']->sum('amount'), 0, ',', '.') }}
+                R${{ number_format($current['total_expenses'], 0, ',', '.') }}
             </div>
         </div>
     </div>
@@ -343,17 +343,13 @@
             </div>
             <div class="card-body p-0">
                 @php
-                    $maxExpense = $projection->max(fn($m) =>
-                        $m['card_expenses']->sum('amount') + $m['fixed_expenses']->sum('amount') + $m['variable_expenses']->sum('amount')
-                    );
+                    $maxExpense = $projection->max('total_expenses');
                 @endphp
 
                 @foreach($projection as $yearMonth => $data)
                     @php
-                        $income  = $data['salary']
-                            + $data['variable_income']->sum('amount')
-                            + $data['recurring_income']->sum('amount');
-                        $expense = $data['card_expenses']->sum('amount') + $data['fixed_expenses']->sum('amount') + $data['variable_expenses']->sum('amount');
+                        $income  = $data['total_incomes'];
+                        $expense = $data['total_expenses'];
                         $balance = $data['balance'];
                         $pct     = $maxExpense > 0 ? round(($expense / $maxExpense) * 100) : 0;
                         $isFirst = $loop->first;
@@ -366,6 +362,11 @@
                             'card_expenses'     => $data['card_expenses']->values(),
                             'fixed_expenses'    => $data['fixed_expenses']->values(),
                             'variable_expenses' => $data['variable_expenses']->values(),
+                            'reimbursements'    => $data['reimbursements']->values(),
+                            'receivables'       => $data['third_party_receivable']->where('counted', true)->values(),
+                            'variable_estimate' => $data['variable_estimate'],
+                            'total_incomes'     => $income,
+                            'total_expenses'    => $expense,
                             'balance'           => $balance,
                         ];
                     @endphp
@@ -687,6 +688,14 @@
                 incomeRows.push(makeRow(i.description, i.amount, dateF(i.received_at)));
                 totalIncome += Number(i.amount);
             });
+            (d.reimbursements || []).forEach(i => {
+                incomeRows.push(makeRow(i.description, i.amount, dateF(i.received_at)));
+                totalIncome += Number(i.amount);
+            });
+            (d.receivables || []).forEach(i => {
+                incomeRows.push(makeRow(`A receber de ${i.third_party_name} — ${i.installment}/${i.installments}`, i.amount));
+                totalIncome += Number(i.amount);
+            });
             html += makeSection('Receitas', 'bi-arrow-up-circle-fill', 'text-success', incomeRows, totalIncome);
 
             // ── Despesas por cartão ───────────────────────────────────────────
@@ -740,8 +749,15 @@
             const totalVar = (d.variable_expenses || []).reduce((s, e) => s + Number(e.amount), 0);
             html += makeSection('Movimentações da conta', 'bi-bank', 'text-danger', varRows, totalVar);
 
+            if (Number(d.variable_estimate) > 0) {
+                html += makeSection('Gasto variável estimado', 'bi-cart', 'text-danger',
+                    [makeRow('Ainda não lançado no ciclo', d.variable_estimate)], Number(d.variable_estimate));
+            }
+
             // ── Totalizador ───────────────────────────────────────────────────
-            const totalExpense = totalCards + totalFixed + totalVar;
+            // Os totais vêm da projeção: a tela não refaz a conta.
+            totalIncome = Number(d.total_incomes);
+            const totalExpense = Number(d.total_expenses);
             html += `<div class="border-top pt-3 mt-2">
                 <div class="d-flex justify-content-between mb-1">
                     <span class="small text-muted fw-semibold">Total receitas</span>

@@ -83,6 +83,13 @@ class Dashboard3Controller extends Controller
         ];
     }
 
+    private function cardTag(array $item): string
+    {
+        $tag = $item['is_recurring'] ? 'recorrente' : $item['current_installment'].'/'.$item['installments'];
+
+        return $item['third_party_name'] === null ? $tag : $tag.' · de '.$item['third_party_name'];
+    }
+
     private function cycle(array $cycle, string $key, array $series): array
     {
         $date = fn ($value) => Carbon::parse($value)->format('d/m');
@@ -94,7 +101,16 @@ class Dashboard3Controller extends Controller
             $entries->push(['sort' => $cycle['period_start']->toDateString(), 'date' => $cycle['period_start']->format('d/m'), 'description' => 'Salário', 'amount' => $money($cycle['salary'])]);
         }
 
-        foreach ($cycle['recurring_income']->concat($cycle['variable_income']) as $income) {
+        $receivables = $cycle['third_party_receivable']
+            ->where('counted', true)
+            ->map(fn (array $r) => [
+                // A devolução prevista não tem data: fica no fim do ciclo.
+                'received_at' => $cycle['period_end']->toDateString(),
+                'description' => 'A receber de '.$r['third_party_name'].' — '.$r['installment'].'/'.$r['installments'],
+                'amount' => $r['amount'],
+            ]);
+
+        foreach ($cycle['recurring_income']->concat($cycle['variable_income'])->concat($cycle['reimbursements'])->concat($receivables) as $income) {
             $entries->push([
                 'sort' => Carbon::parse($income['received_at'])->toDateString(),
                 'date' => $date($income['received_at']),
@@ -111,7 +127,7 @@ class Dashboard3Controller extends Controller
                 'rows' => $card['items']->map(fn (array $item) => [
                     'date' => null,
                     'description' => $item['description'],
-                    'tag' => $item['is_recurring'] ? 'recorrente' : $item['current_installment'].'/'.$item['installments'],
+                    'tag' => $this->cardTag($item),
                     'recurring' => (bool) $item['is_recurring'],
                     'amount' => $money((float) $item['amount']),
                 ])->values(),
@@ -131,14 +147,20 @@ class Dashboard3Controller extends Controller
             ->push([
                 'id' => 'account',
                 'title' => 'Movimentações da conta',
-                'total' => $money($cycle['variable_expenses']->sum('amount')),
+                'total' => $money($cycle['variable_expenses']->sum('amount') + $cycle['variable_estimate']),
                 'rows' => $cycle['variable_expenses']->sortBy(fn (array $item) => (string) $item['paid_at'])->map(fn (array $item) => [
                     'date' => $date($item['paid_at']),
                     'description' => $item['description'],
                     'tag' => null,
                     'recurring' => false,
                     'amount' => $money((float) $item['amount']),
-                ])->values(),
+                ])->when($cycle['variable_estimate'] > 0, fn (Collection $rows) => $rows->push([
+                    'date' => null,
+                    'description' => 'Gasto variável ainda não lançado',
+                    'tag' => 'estimado',
+                    'recurring' => false,
+                    'amount' => $money($cycle['variable_estimate']),
+                ]))->values(),
             ])
             ->filter(fn (array $group) => $group['rows']->isNotEmpty())
             ->values();

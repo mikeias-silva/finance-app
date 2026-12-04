@@ -6,54 +6,92 @@ use App\Models\CreditCard;
 use App\Models\CreditCardPurchase;
 use App\Models\FixedExpense;
 use App\Models\InvestmentTransaction;
+use App\Models\PurchaseReimbursement;
 use App\Models\RecurringIncome;
 use App\Models\Salary;
+use App\Models\Setting;
 use App\Models\StatementPayment;
 use App\Models\VariableExpense;
 use App\Models\VariableIncome;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use WeakMap;
 
 class ProjectionService
 {
     private const CAIXA_CARD = 'Caixa - Visa';
 
+    /** Calendário de parcelas por compra, calculado uma vez por objeto carregado. */
+    private WeakMap $schedules;
+
+    public function __construct()
+    {
+        $this->schedules = new WeakMap;
+    }
+
     public function project(Carbon $from, Carbon $to): Collection
     {
         $months = collect();
         $current = $from->copy()->startOfMonth();
+        $purchases = $this->chargedPurchases();
+        $estimate = (float) Setting::get(Setting::VARIABLE_SPENDING_ESTIMATE, 0);
 
         while ($current->lte($to)) {
             $period = BillingPeriod::for($current);
+            $cardExpenses = $this->cardExpensesFor($purchases, $current);
+            $variableExpenses = $this->variableExpensesForMonth($current);
 
             $months->put($current->format('Y-m'), [  // put, não push
                 'month' => $current->copy(),
                 'period_start' => $period['start'],
                 'period_end' => $period['end'],
-                'card_expenses' => $this->cardExpensesForMonth($current),
+                'card_expenses' => $cardExpenses,
                 'fixed_expenses' => $this->fixedExpensesForMonth($current),
                 'salary' => $this->salaryForMonth($current),
                 'variable_income' => $this->variableIncomesForMonth($current),
                 'recurring_income' => $this->recurringIncomesForMonth($current),
-                'variable_expenses' => $this->variableExpensesForMonth($current),
+                'reimbursements' => $this->reimbursementsForMonth($current),
+                'third_party_receivable' => $this->receivablesIn($cardExpenses, $purchases),
+                'variable_expenses' => $variableExpenses,
+                'variable_estimate' => $period['end']->lt(Carbon::today())
+                    ? 0.0
+                    : $this->estimateStillToSpend($estimate, $cardExpenses, $variableExpenses),
                 'color' => 'gray', // default, será atualizado depois
             ]);
             $current->addMonth();
         }
 
         return $months->map(function ($m) {
-            $total_expenses = $m['card_expenses']->sum('amount')
-                + $m['fixed_expenses']->sum('amount')
-                + $m['variable_expenses']->sum('amount');
-            $total_incomes = $m['salary']
-                + $m['variable_income']->sum('amount')
-                + $m['recurring_income']->sum('amount');
-            $m['balance'] = $total_incomes - $total_expenses;
+            $m['total_incomes'] = $this->totalIncomes($m);
+            $m['total_expenses'] = $this->totalExpenses($m);
+            $m['balance'] = $m['total_incomes'] - $m['total_expenses'];
             $m['rdb_net'] = $this->rdbNetForMonth($m['month']);
             $m['saldo_cc'] = $m['balance'] - $m['rdb_net'];
 
             return $m;
         });
+    }
+
+    /**
+     * Tudo que entra no ciclo. O reembolso de terceiro é dinheiro que chegou; o
+     * que ainda falta receber só conta quando a compra diz que a devolução é certa.
+     */
+    private function totalIncomes(array $m): float
+    {
+        return (float) $m['salary']
+            + $m['variable_income']->sum('amount')
+            + $m['recurring_income']->sum('amount')
+            + $m['reimbursements']->sum('amount')
+            + $m['third_party_receivable']->where('counted', true)->sum('amount');
+    }
+
+    /** Tudo que sai no ciclo, com o gasto variável que ainda não foi lançado. */
+    private function totalExpenses(array $m): float
+    {
+        return (float) $m['card_expenses']->sum('amount')
+            + $m['fixed_expenses']->sum('amount')
+            + $m['variable_expenses']->sum('amount')
+            + $m['variable_estimate'];
     }
 
     /**
@@ -188,11 +226,20 @@ class ProjectionService
             ->filter(fn ($i) => $this->stillToHappen($i['received_at'], $i['identifier'] ?? null, $today))
             ->sum('amount');
 
+        $reimbursements = $month['reimbursements']
+            ->filter(fn ($r) => $this->stillToHappen($r['received_at'], $r['identifier'] ?? null, $today))
+            ->sum('amount');
+
+        // A devolução ainda não recebida é sempre futura: o que já chegou virou reembolso.
+        $receivable = $month['third_party_receivable']->where('counted', true)->sum('amount');
+
         $expenses = $month['variable_expenses']
             ->filter(fn ($e) => $this->stillToHappen($e['paid_at'], $e['identifier'] ?? null, $today))
             ->sum('amount');
 
-        return $salary + $incomes - $expenses
+        // A estimativa já desconta o que foi lançado no ciclo: o resto ainda vai sair.
+        return $salary + $incomes + $reimbursements + $receivable - $expenses
+            - $month['variable_estimate']
             - $this->unpaidFixedExpenses($month)
             - $this->unpaidCardExpenses($month);
     }
@@ -273,97 +320,197 @@ class ProjectionService
 
     public function cardExpensesForMonth(Carbon $month): Collection
     {
-        // Compra paga por outra pessoa fica registrada, mas fora de qualquer cálculo.
-        $purchases = CreditCardPurchase::with('creditCard')->where('excluded_from_projection', false)->get();
+        return $this->cardExpensesFor($this->chargedPurchases(), $month);
+    }
 
-        // Modelo por data de cobrança:
-        // Para cada parcela N, chargeDate = purchaseDate + N meses.
-        // resolveBillingMonth(chargeDate) indica em qual mês de pagamento ela cai.
-        // Na fatura "gorda" (ex: agosto cobre jun/2–jul/22), duas cobranças consecutivas
-        // podem cair no mesmo mês de pagamento → a parcela aparece duas vezes.
-        return $purchases->flatMap(function ($purchase) use ($month) {
-            $card = $purchase->creditCard;
-            $purchaseDate = Carbon::parse($purchase->purchased_at);
-            $skipMonths = $card->billing_skip_months ?? [];
-            $entries = [];
+    /**
+     * Compras que pesam na fatura: as do titular e as de terceiro, que o banco
+     * cobra do titular do mesmo jeito. Só a ignorada fica de fora. A soma dos
+     * reembolsos vem junto para a projeção saber quanto de cada parcela já voltou.
+     */
+    private function chargedPurchases(): Collection
+    {
+        return CreditCardPurchase::with('creditCard')
+            ->charged()
+            ->withSum('reimbursements', 'amount')
+            ->get();
+    }
 
+    private function cardExpensesFor(Collection $purchases, Carbon $month): Collection
+    {
+        $key = $month->format('Y-m');
+
+        return $purchases->flatMap(function (CreditCardPurchase $purchase) use ($month, $key) {
             if ($purchase->is_recurring) {
-                // Recorrente: itera meses de cobrança até ultrapassar o mês alvo.
-                // Aqui repetir na mesma fatura é correto — a assinatura é cobrada
-                // todo mês, e um ciclo longo abarca duas cobranças.
-                for ($k = 0; ; $k++) {
-                    $chargeDate = $purchaseDate->copy()->addMonths($k);
-                    $paymentMonth = $this->resolvePaymentMonth($chargeDate, $card, $skipMonths);
-
-                    if ($paymentMonth->gt($month)) {
-                        break;
-                    }
-
-                    if ($paymentMonth->format('Y-m') === $month->format('Y-m')) {
-                        $entries[] = $this->makeExpenseEntry($purchase, $card, $k + 1);
-                    }
-                }
-            } elseif ($card->name === self::CAIXA_CARD) {
-                // A Caixa lança uma parcela por fechamento de fatura. Quando um mês
-                // fica sem fatura — como julho/2026, em que o vencimento mudou —
-                // as parcelas não se acumulam: a sequência apenas segue para a
-                // próxima fatura existente. Vale só para parcelamento; recorrente
-                // pode aparecer duas vezes num ciclo longo, tratado acima.
-                $installment = $this->caixaOccurrenceInMonth($purchase, $card, $purchaseDate, $month);
-
-                if ($installment !== null) {
-                    $entries[] = $this->makeExpenseEntry($purchase, $card, $installment);
-                }
-            } else {
-                // Parcelado: itera cada parcela pela sua data de cobrança real
-                for ($n = 0; $n < $purchase->installments; $n++) {
-                    $chargeDate = $purchaseDate->copy()->addMonths($n);
-                    $paymentMonth = $this->resolvePaymentMonth($chargeDate, $card, $skipMonths);
-
-                    if ($paymentMonth->format('Y-m') === $month->format('Y-m')) {
-                        $entries[] = $this->makeExpenseEntry($purchase, $card, $n + 1);
-                    }
-                }
+                return $this->recurringOccurrences($purchase, $month);
             }
 
-            return $entries;
+            $occurrences = collect($this->installmentSchedule($purchase))
+                ->filter(fn (array $o) => $o['month']->format('Y-m') === $key);
+
+            // A Caixa lança uma parcela por fatura. Nas demais, a fatura "gorda"
+            // (ex: agosto cobre jun/2–jul/22) recebe duas cobranças consecutivas.
+            if ($purchase->creditCard->name === self::CAIXA_CARD) {
+                $occurrences = $occurrences->take(1);
+            }
+
+            return $occurrences->map(fn (array $o) => $this->makeExpenseEntry($purchase, $o['installment']));
         })->values();
     }
 
     /**
-     * Qual parcela desta compra cai na fatura paga no mês informado, ou null se
-     * nenhuma. A Caixa lança as parcelas no fechamento da fatura, uma por fatura:
-     * a 1ª entra na primeira fatura que fecha a partir da compra, a 2ª na fatura
-     * seguinte, e assim por diante. Um mês sem fatura não acumula duas parcelas —
-     * apenas desloca a sequência para a próxima fatura que existe.
+     * Recorrente: itera meses de cobrança até ultrapassar o mês alvo. Aqui repetir
+     * na mesma fatura é correto — a assinatura é cobrada todo mês, e um ciclo
+     * longo abarca duas cobranças.
      */
-    private function caixaOccurrenceInMonth(
-        CreditCardPurchase $purchase,
-        CreditCard $card,
-        Carbon $purchaseDate,
-        Carbon $month,
-    ): ?int {
-        $installments = max(1, (int) $purchase->installments);
-        $index = 0;
+    private function recurringOccurrences(CreditCardPurchase $purchase, Carbon $month): array
+    {
+        $card = $purchase->creditCard;
+        $purchaseDate = Carbon::parse($purchase->purchased_at);
+        $skipMonths = $card->billing_skip_months ?? [];
+        $entries = [];
 
-        foreach ($this->caixaBillCycles($card, $purchaseDate, $installments) as $bill) {
-            // Compra feita no dia do fechamento já cai na fatura seguinte.
-            if ($bill['closing']->lte($purchaseDate)) {
-                continue;
+        for ($k = 0; ; $k++) {
+            $paymentMonth = $this->resolvePaymentMonth($purchaseDate->copy()->addMonths($k), $card, $skipMonths);
+
+            if ($paymentMonth->gt($month)) {
+                return $entries;
             }
 
-            $index++;
-
-            if ($bill['payment_month']->format('Y-m') === $month->format('Y-m')) {
-                return $index <= $installments ? $index : null;
-            }
-
-            if ($index >= $installments || $bill['payment_month']->gt($month)) {
-                return null;
+            if ($paymentMonth->format('Y-m') === $month->format('Y-m')) {
+                $entries[] = $this->makeExpenseEntry($purchase, $k + 1);
             }
         }
+    }
 
-        return null;
+    /**
+     * Em que mês de pagamento cai cada parcela de uma compra parcelada:
+     * [['installment' => n, 'month' => Carbon], ...]. Recorrente não tem fim e
+     * não tem calendário.
+     *
+     * Na Caixa, a parcela é lançada no fechamento, uma por fatura: a 1ª entra na
+     * primeira fatura que fecha depois da compra, a 2ª na seguinte. Um mês sem
+     * fatura — como julho/2026, em que o vencimento mudou — não acumula duas
+     * parcelas, só desloca a sequência. Nos demais cartões, cada parcela segue a
+     * própria data de cobrança (compra + N meses).
+     */
+    public function installmentSchedule(CreditCardPurchase $purchase): array
+    {
+        return $this->schedules[$purchase] ??= $this->buildSchedule($purchase);
+    }
+
+    private function buildSchedule(CreditCardPurchase $purchase): array
+    {
+        $card = $purchase->creditCard;
+        $purchaseDate = Carbon::parse($purchase->purchased_at);
+        $installments = max(1, (int) $purchase->installments);
+        $schedule = [];
+
+        if ($card->name === self::CAIXA_CARD) {
+            foreach ($this->caixaBillCycles($card, $purchaseDate, $installments) as $bill) {
+                // Compra feita no dia do fechamento já cai na fatura seguinte.
+                if ($bill['closing']->lte($purchaseDate)) {
+                    continue;
+                }
+
+                $schedule[] = ['installment' => count($schedule) + 1, 'month' => $bill['payment_month']];
+
+                if (count($schedule) === $installments) {
+                    break;
+                }
+            }
+
+            return $schedule;
+        }
+
+        $skipMonths = $card->billing_skip_months ?? [];
+
+        for ($n = 0; $n < $installments; $n++) {
+            $schedule[] = [
+                'installment' => $n + 1,
+                'month' => $this->resolvePaymentMonth($purchaseDate->copy()->addMonths($n), $card, $skipMonths),
+            ];
+        }
+
+        return $schedule;
+    }
+
+    /**
+     * Parcelas de terceiro do mês que o reembolso ainda não cobriu. Os reembolsos
+     * cobrem as parcelas em ordem: R$ 1.012 numa compra de R$ 506 por mês quita a
+     * 1ª e a 2ª, e a 3ª em diante segue a receber.
+     */
+    private function receivablesIn(Collection $cardExpenses, Collection $purchases): Collection
+    {
+        $byId = $purchases->keyBy('id');
+
+        return $cardExpenses
+            ->filter(fn (array $e) => $e['third_party_name'] !== null)
+            ->map(function (array $e) use ($byId) {
+                $purchase = $byId[$e['purchase_id']];
+
+                return [
+                    'purchase_id' => $e['purchase_id'],
+                    'description' => $e['description'],
+                    'third_party_name' => $e['third_party_name'],
+                    'installment' => $e['current_installment'],
+                    'installments' => $e['installments'],
+                    'amount' => $purchase->uncoveredPart($e['current_installment'], (float) $purchase->reimbursements_sum_amount),
+                    'counted' => (bool) $purchase->expect_reimbursement,
+                ];
+            })
+            ->filter(fn (array $r) => $r['amount'] > 0)
+            ->values();
+    }
+
+    /**
+     * Reembolsos recebidos no ciclo. Entram na data em que caíram: o dinheiro já
+     * está na conta, e a parcela que ele cobre sai na fatura, à parte.
+     */
+    public function reimbursementsForMonth(Carbon $month): Collection
+    {
+        $period = BillingPeriod::for($month);
+
+        return PurchaseReimbursement::with('purchase', 'income')
+            ->whereBetween('received_at', [
+                $period['start']->toDateString(),
+                $period['end']->copy()->endOfDay(),
+            ])
+            ->get()
+            ->map(fn (PurchaseReimbursement $r) => [
+                'description' => 'Reembolso '.($r->purchase->third_party_name ?? 'de terceiro').' — '.$r->purchase->description,
+                'amount' => $r->amount,
+                'received_at' => $r->received_at->toDateString(),
+                'identifier' => $r->income?->identifier,
+                'third_party_name' => $r->purchase->third_party_name,
+                'purchase_id' => $r->credit_card_purchase_id,
+            ])
+            ->values();
+    }
+
+    /**
+     * Quanto do gasto variável estimado ainda vai sair no ciclo. O que já foi
+     * lançado — débito e Pix da conta, compra à vista no cartão — sai da
+     * estimativa em vez de somar com ela. Ajustes de conta fixa e de salário não
+     * são gasto do dia a dia, e parcela e assinatura já estão na projeção.
+     */
+    private function estimateStillToSpend(float $estimate, Collection $cardExpenses, Collection $variableExpenses): float
+    {
+        if ($estimate <= 0) {
+            return 0.0;
+        }
+
+        $registered = $variableExpenses
+            ->reject(fn (array $e) => CreditCardPurchase::isAdjustment($e['description']))
+            ->sum('amount')
+            + $cardExpenses
+                ->filter(fn (array $e) => ! $e['is_recurring']
+                    && (int) $e['installments'] === 1
+                    && $e['third_party_name'] === null
+                    && ! CreditCardPurchase::isAdjustment($e['description']))
+                ->sum('amount');
+
+        return round(max(0, $estimate - $registered), 2);
     }
 
     /**
@@ -438,13 +585,25 @@ class ProjectionService
     {
         $period = BillingPeriod::for($month);
 
+        // Reembolso entra por reimbursementsForMonth(); transferência entre contas
+        // próprias não é receita. A previsão que já foi realizada por créditos do
+        // extrato encolhe deles, para o mesmo dinheiro não entrar duas vezes.
         return VariableIncome::query()
+            ->income()
             ->whereBetween('received_at', [
                 $period['start']->toDateString(),
                 $period['end']->copy()->endOfDay(),
             ])
+            ->withSum('realizedBy', 'amount')
             ->get()
-            ->map(fn ($i) => ['description' => $i->description, 'amount' => $i->amount, 'received_at' => $i->received_at, 'identifier' => $i->identifier]);
+            ->map(fn ($i) => [
+                'description' => $i->description,
+                'amount' => round(max(0, (float) $i->amount - (float) $i->realized_by_sum_amount), 2),
+                'received_at' => $i->received_at,
+                'identifier' => $i->identifier,
+            ])
+            ->filter(fn (array $i) => $i['amount'] > 0)
+            ->values();
     }
 
     /**
@@ -483,11 +642,6 @@ class ProjectionService
     }
 
     /**
-     * Retorna os meses reais de pagamento de um parcelamento,
-     * saltando meses que não têm fatura (billing_skip_months).
-     * Parcelas que cairiam em meses pulados são deslocadas para o próximo mês disponível.
-     */
-    /**
      * Resolve o mês de pagamento, avançando para o próximo mês disponível
      * caso o resultado caia num mês pulado (billing_skip_months).
      */
@@ -502,33 +656,20 @@ class ProjectionService
         return $paymentMonth;
     }
 
-    private function getPaymentMonths(Carbon $billingStart, int $installments, array $skipMonths): array
+    private function makeExpenseEntry(CreditCardPurchase $purchase, int $currentInstallment): array
     {
-        $months = [];
-        $current = $billingStart->copy();
-        while (count($months) < $installments) {
-            $key = $current->format('Y-m');
-            if (! in_array($key, $skipMonths)) {
-                $months[] = $key;
-            }
-            $current->addMonth();
-        }
+        $card = $purchase->creditCard;
 
-        return $months;
-    }
-
-    private function makeExpenseEntry(CreditCardPurchase $purchase, CreditCard $card, int $currentInstallment): array
-    {
         return [
+            'purchase_id' => $purchase->id,
             'description' => $purchase->description,
             'card' => $card->name,
             'color' => $card->color,
-            'amount' => $purchase->is_recurring
-                ? $purchase->total_amount
-                : round($purchase->total_amount / $purchase->installments, 2),
+            'amount' => $purchase->installmentAmount(),
             'is_recurring' => $purchase->is_recurring,
             'installments' => $purchase->installments,
             'current_installment' => $currentInstallment,
+            'third_party_name' => $purchase->third_party_name,
             // Usado para casar com o lançamento equivalente na API do Pluggy.
             'purchased_at' => Carbon::parse($purchase->purchased_at)->toDateString(),
         ];

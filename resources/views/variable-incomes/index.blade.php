@@ -74,7 +74,16 @@
             <tbody>
                 @forelse($incomes as $income)
                     <tr>
-                        <td class="fw-medium">{{ $income->description }}</td>
+                        <td class="fw-medium">
+                            {{ $income->description }}
+                            @if($income->kind === \App\Models\VariableIncome::KIND_REIMBURSEMENT)
+                                <span class="badge bg-light text-dark border ms-1" style="font-size:11px;">Reembolso · {{ $income->reimbursement?->purchase?->third_party_name }}</span>
+                            @elseif($income->kind === \App\Models\VariableIncome::KIND_INTERNAL_TRANSFER)
+                                <span class="badge bg-light text-dark border ms-1" style="font-size:11px;">Entre contas próprias</span>
+                            @elseif($income->realizes)
+                                <span class="badge bg-light text-dark border ms-1" style="font-size:11px;">Parte de {{ $income->realizes->description }}</span>
+                            @endif
+                        </td>
                         <td class="text-muted">
                             {{ \Carbon\Carbon::parse($income->received_at)->format('d/m/Y') }}
                             <br><span style="font-size:10px;">{{ $income->created_at->format('H:i') }}</span>

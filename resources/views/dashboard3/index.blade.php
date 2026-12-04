@@ -72,6 +72,10 @@
         </div>
     </section>
 
+    @if($thirdParty->isNotEmpty())
+        @include('dashboard3._third_party')
+    @endif
+
     @if($investmentData->isNotEmpty())
         <section class="d3-boxes" aria-labelledby="d3-boxes-title">
             <div class="d3-section-head">

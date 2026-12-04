@@ -16,6 +16,7 @@ class DashboardOverview
     public function __construct(
         private readonly ProjectionService $projection,
         private readonly InvestmentService $investments,
+        private readonly ThirdPartyPurchases $thirdParty,
     ) {}
 
     public function build(int $months): array
@@ -54,6 +55,7 @@ class DashboardOverview
             'balanceSnapshot' => $balanceSnapshot,
             'lowest' => ['month' => $lowest['month'], 'value' => $lowest['accumulated']],
             'horizonEnd' => ['month' => $last['month'], 'value' => $last['accumulated']],
+            'thirdParty' => $this->thirdParty->ledger(),
             'investmentData' => $investmentData,
             'totalInvested' => $investmentData->sum('balance'),
             'totalYield' => $investmentData->sum('yield'),
@@ -64,13 +66,8 @@ class DashboardOverview
     /** Os totais que a tela mostra de cada ciclo, calculados aqui e não na view. */
     private function summarize(array $cycle): array
     {
-        $income = $cycle['salary']
-            + $cycle['recurring_income']->sum('amount')
-            + $cycle['variable_income']->sum('amount');
-
-        $expenses = $cycle['card_expenses']->sum('amount')
-            + $cycle['fixed_expenses']->sum('amount')
-            + $cycle['variable_expenses']->sum('amount');
+        $income = $cycle['total_incomes'];
+        $expenses = $cycle['total_expenses'];
 
         return $cycle + [
             'income' => $income,

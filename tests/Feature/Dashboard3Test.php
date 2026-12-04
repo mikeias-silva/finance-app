@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\CreditCard;
+use App\Models\CreditCardPurchase;
 use App\Models\Salary;
 use App\Models\VariableExpense;
 use Carbon\Carbon;
@@ -79,5 +81,24 @@ class Dashboard3Test extends TestCase
     public function test_it_requires_the_app_password(): void
     {
         $this->get('/dashboard3')->assertRedirect('/login');
+    }
+
+    public function test_the_third_party_block_shows_each_person_and_purchase(): void
+    {
+        CreditCardPurchase::create([
+            'credit_card_id' => CreditCard::create(['name' => 'Caixa - Visa', 'closing_day' => 22, 'due_day' => 1])->id,
+            'description' => 'MURILO FISCHER',
+            'total_amount' => 5060.00,
+            'installments' => 10,
+            'purchased_at' => '2026-09-10',
+            'third_party_name' => 'Vanilda',
+        ]);
+
+        $this->unlocked()->get('/dashboard3')
+            ->assertOk()
+            ->assertSee('Terceiros')
+            ->assertSee('Vanilda')
+            ->assertSee('MURILO FISCHER')
+            ->assertSee('Falta receber');
     }
 }

@@ -12,8 +12,11 @@
     foreach ($cycle['recurring_income'] as $income) {
         $entries->push(['date' => $date($income['received_at']), 'description' => $income['description'], 'amount' => $income['amount']]);
     }
-    foreach ($cycle['variable_income'] as $income) {
+    foreach ($cycle['variable_income']->concat($cycle['reimbursements']) as $income) {
         $entries->push(['date' => $date($income['received_at']), 'description' => $income['description'], 'amount' => $income['amount']]);
+    }
+    foreach ($cycle['third_party_receivable']->where('counted', true) as $receivable) {
+        $entries->push(['date' => $cycle['period_end'], 'description' => 'A receber de '.$receivable['third_party_name'].' — '.$receivable['installment'].'/'.$receivable['installments'], 'amount' => $receivable['amount']]);
     }
     $entries = $entries->sortBy(fn (array $entry) => $entry['date']->format('Y-m-d'))->values();
 
@@ -26,7 +29,8 @@
             'rows' => $card['items']->map(fn (array $item) => [
                 'date' => null,
                 'description' => $item['description'],
-                'tag' => $item['is_recurring'] ? 'recorrente' : $item['current_installment'].'/'.$item['installments'],
+                'tag' => ($item['is_recurring'] ? 'recorrente' : $item['current_installment'].'/'.$item['installments'])
+                    .($item['third_party_name'] ? ' · de '.$item['third_party_name'] : ''),
                 'recurring' => (bool) $item['is_recurring'],
                 'amount' => $item['amount'],
             ]),
@@ -48,14 +52,20 @@
             'title' => 'Movimentações da conta',
             'color' => null,
             'icon' => 'bi-arrow-left-right',
-            'total' => $cycle['variable_expenses']->sum('amount'),
+            'total' => $cycle['variable_expenses']->sum('amount') + $cycle['variable_estimate'],
             'rows' => $cycle['variable_expenses']->sortBy(fn (array $item) => (string) $item['paid_at'])->map(fn (array $item) => [
                 'date' => $date($item['paid_at']),
                 'description' => $item['description'],
                 'tag' => null,
                 'recurring' => false,
                 'amount' => $item['amount'],
-            ])->values(),
+            ])->when($cycle['variable_estimate'] > 0, fn ($rows) => $rows->push([
+                'date' => null,
+                'description' => 'Gasto variável ainda não lançado',
+                'tag' => 'estimado',
+                'recurring' => false,
+                'amount' => $cycle['variable_estimate'],
+            ]))->values(),
         ])
         ->filter(fn (array $group) => $group['rows']->isNotEmpty());
 
