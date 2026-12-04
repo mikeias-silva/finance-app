@@ -378,6 +378,21 @@ class ImportPluggyCaixaCardTest extends TestCase
         $this->assertDatabaseHas('credit_card_purchases', ['total_amount' => 300.00, 'installments' => 3]);
     }
 
+    public function test_the_return_of_the_credit_balance_is_not_a_purchase(): void
+    {
+        // Positiva na fatura: zera o saldo credor mandando o dinheiro para a conta.
+        $this->fakePluggy([
+            $this->line('tx-1', 691.72, 'DEVOLUCAO CRED EM CONTA', '2026-11-02'),
+            $this->line('tx-2', 80.00, 'ESTORNO PADARIA', '2026-11-02'),
+            $this->line('tx-3', 45.00, 'AJUSTE CREDITO', '2026-11-02'),
+            $this->line('tx-4', 120.00, 'MERCADO CREDITORIA', '2026-11-02'),
+        ]);
+
+        $this->import();
+
+        $this->assertSame(['MERCADO CREDITORIA'], CreditCardPurchase::pluck('description')->all());
+    }
+
     private function typeSplitInsurance(): void
     {
         $this->purchase('Seguro Onix 1/12', 356.63, '2026-11-14');

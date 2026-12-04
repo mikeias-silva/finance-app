@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\CreditCard;
 use App\Models\CreditCardPurchase;
+use App\Services\CardBillArtifact;
 use App\Services\DescriptionMatcher;
 use App\Services\PluggyService;
 use App\Services\RecurringChargeDetector;
@@ -172,7 +173,7 @@ class ImportPluggyCaixaCard extends Command
                     return false; // estorno ou ajuste de crédito
                 }
 
-                if ($this->isBillArtifact($t['description'] ?? '')) {
+                if (CardBillArtifact::matches($t['description'] ?? '')) {
                     return false;
                 }
 
@@ -322,23 +323,6 @@ class ImportPluggyCaixaCard extends Command
             ))
             ->unique()
             ->values();
-    }
-
-    /**
-     * Linhas de fatura que não representam compra: pagamentos, estornos, ajustes,
-     * o rotativo e tarifas do cartão. A anuidade entra aqui porque a API informa
-     * como data dela o fechamento da fatura, não a contratação — importá-la
-     * criaria uma compra nova a cada ciclo.
-     */
-    private function isBillArtifact(string $description): bool
-    {
-        foreach (['FATURA ANTERIOR', 'PGTO', 'PAGAMENTO', 'AJUSTE', 'CASHBACK', 'ESTORNO', 'ANUIDADE'] as $termo) {
-            if (stripos($description, $termo) !== false) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function purchaseDate(array $transaction): ?Carbon
