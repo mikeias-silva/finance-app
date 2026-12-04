@@ -12,6 +12,12 @@ use Illuminate\Support\Collection;
  * Regra:
  *  - Início: último dia útil do mês anterior  (data em que o salário cai)
  *  - Fim:    penúltimo dia útil do mês atual  (dia antes do próximo salário)
+ *  - Abertura: dia seguinte ao fim do ciclo anterior. Entre o penúltimo e o
+ *    último dia útil sobram dias soltos (o fim de semana antes do salário); eles
+ *    pertencem ao ciclo que está para começar, como em current(). Do dia de
+ *    abertura ao fim, os ciclos cobrem o calendário sem buraco — é por esse
+ *    intervalo que se recortam os lançamentos. O início segue sendo o dia do
+ *    salário.
  *
  * Exemplo para Junho/2026:
  *  - Início: 29/mai (sex) — último dia útil de maio
@@ -20,13 +26,26 @@ use Illuminate\Support\Collection;
  */
 class BillingPeriod
 {
-    /** Retorna [start => Carbon, end => Carbon] para o mês informado. */
+    /** Retorna [start, end, opens] (Carbon) para o mês informado. */
     public static function for(Carbon $month): array
     {
         return [
             'start' => self::lastBusinessDay($month->copy()->subMonth()),
             'end' => self::penultimateBusinessDay($month->copy()),
+            'opens' => self::penultimateBusinessDay($month->copy()->subMonth())->addDay(),
         ];
+    }
+
+    /**
+     * Intervalo para recortar lançamentos do ciclo num whereBetween: da abertura
+     * ao fim do último dia. As colunas `date` gravam "Y-m-d 00:00:00", e comparar
+     * o fim com a data pura deixaria o último dia do ciclo de fora.
+     */
+    public static function range(Carbon $month): array
+    {
+        $period = self::for($month);
+
+        return [$period['opens']->toDateString(), $period['end']->copy()->endOfDay()];
     }
 
     /**
@@ -53,7 +72,7 @@ class BillingPeriod
         $day = $month->copy()->endOfMonth()->startOfDay();
         $holidays = self::holidays($month->year);
 
-        while (!self::isBusinessDay($day, $holidays)) {
+        while (! self::isBusinessDay($day, $holidays)) {
             $day->subDay();
         }
 
@@ -66,7 +85,7 @@ class BillingPeriod
         $holidays = self::holidays($month->year);
         $day = self::lastBusinessDay($month)->subDay();
 
-        while (!self::isBusinessDay($day, $holidays)) {
+        while (! self::isBusinessDay($day, $holidays)) {
             $day->subDay();
         }
 
@@ -82,7 +101,7 @@ class BillingPeriod
 
         $holidays ??= self::holidays($day->year);
 
-        return !$holidays->contains($day->toDateString());
+        return ! $holidays->contains($day->toDateString());
     }
 
     /**

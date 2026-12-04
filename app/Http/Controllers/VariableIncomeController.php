@@ -22,10 +22,13 @@ class VariableIncomeController extends Controller
         $period = BillingPeriod::for(Carbon::parse($month.'-01'));
         $start = $period['start'];
         $end = $period['end'];
+        // Da abertura (os dias soltos antes do salário já são deste ciclo) até o
+        // fim do último dia.
+        $range = BillingPeriod::range(Carbon::parse($month.'-01'));
 
         $incomes = VariableIncome::query()
             ->with('reimbursement.purchase', 'realizes')
-            ->whereBetween('received_at', [$start->toDateString(), $end->toDateString()])
+            ->whereBetween('received_at', $range)
             ->orderByDesc('received_at')
             ->orderByDesc('id')
             ->paginate(20)
@@ -35,7 +38,7 @@ class VariableIncomeController extends Controller
         // não são receita.
         $currentMonthTotal = VariableIncome::query()
             ->income()
-            ->whereBetween('received_at', [$start->toDateString(), $end->toDateString()])
+            ->whereBetween('received_at', $range)
             ->sum('amount');
 
         $totalAmount = VariableIncome::query()->income()->sum('amount');

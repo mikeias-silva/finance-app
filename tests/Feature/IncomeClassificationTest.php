@@ -93,6 +93,20 @@ class IncomeClassificationTest extends TestCase
             ->assertSee('Vanilda — MURILO FISCHER');
     }
 
+    public function test_the_list_shows_the_loose_days_and_the_last_day_of_the_cycle(): void
+    {
+        // Dezembro/2026 vai de 28/11 (abertura) a 30/12.
+        VariableIncome::create(['description' => 'Fim de semana', 'amount' => 10.00, 'received_at' => '2026-11-28']);
+        VariableIncome::create(['description' => 'Último dia', 'amount' => 20.00, 'received_at' => '2026-12-30']);
+        VariableIncome::create(['description' => 'Já é janeiro', 'amount' => 40.00, 'received_at' => '2026-12-31']);
+
+        $index = $this->unlocked()->get('/variable-incomes?month=2026-12');
+
+        $index->assertSee('Fim de semana')->assertSee('Último dia')->assertDontSee('Já é janeiro');
+        // O crédito de 1.012 (receita, ainda não classificado) entra no total.
+        $this->assertEquals(1042.00, $index->viewData('currentMonthTotal'));
+    }
+
     private function classify(array $classification)
     {
         return $this->unlocked()->put("/variable-incomes/{$this->income->id}", [

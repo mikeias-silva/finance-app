@@ -100,6 +100,42 @@ class BillingPeriodTest extends TestCase
         $this->assertSame('2026-08-31', $period['start']->toDateString());
     }
 
+    public function test_the_loose_days_before_the_salary_open_the_next_cycle(): void
+    {
+        // Novembro/2026 termina em 27/11 (sex); o salário de dezembro cai em 30/11
+        // (seg). 28 e 29/11 já são de dezembro, mesmo antes do salário.
+        $december = BillingPeriod::for(Carbon::create(2026, 12, 1));
+
+        $this->assertSame('2026-11-28', $december['opens']->toDateString());
+        $this->assertSame('2026-11-30', $december['start']->toDateString());
+        $this->assertSame('2026-11-28', BillingPeriod::current(Carbon::create(2026, 11, 28))['opens']->toDateString());
+    }
+
+    public function test_the_cycles_cover_the_calendar_without_gaps_or_overlaps(): void
+    {
+        $month = Carbon::create(2025, 1, 1);
+
+        for ($i = 0; $i < 36; $i++, $month->addMonthNoOverflow()) {
+            $current = BillingPeriod::for($month);
+            $next = BillingPeriod::for($month->copy()->addMonthNoOverflow());
+
+            $this->assertSame(
+                $current['end']->copy()->addDay()->toDateString(),
+                $next['opens']->toDateString(),
+                $month->format('Y-m')
+            );
+            $this->assertTrue($next['opens']->lte($next['start']), $month->format('Y-m'));
+        }
+    }
+
+    public function test_the_range_reaches_the_end_of_the_last_day(): void
+    {
+        [$from, $to] = BillingPeriod::range(Carbon::create(2026, 12, 1));
+
+        $this->assertSame('2026-11-28', $from);
+        $this->assertSame('2026-12-30 23:59:59', $to->format('Y-m-d H:i:s'));
+    }
+
     public function test_the_period_does_not_mutate_the_month_it_receives(): void
     {
         $month = Carbon::create(2026, 6, 15);

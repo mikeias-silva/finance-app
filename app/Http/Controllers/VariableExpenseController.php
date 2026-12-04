@@ -15,12 +15,15 @@ class VariableExpenseController extends Controller
     {
         $month = $request->input('month', now()->format('Y-m'));
 
-        $period = BillingPeriod::for(Carbon::parse($month . '-01'));
-        $start  = $period['start'];
-        $end    = $period['end'];
+        $period = BillingPeriod::for(Carbon::parse($month.'-01'));
+        $start = $period['start'];
+        $end = $period['end'];
+        // Da abertura (os dias soltos antes do salário já são deste ciclo) até o
+        // fim do último dia.
+        $range = BillingPeriod::range(Carbon::parse($month.'-01'));
 
         $query = VariableExpense::query()
-            ->whereBetween('paid_at', [$start->toDateString(), $end->toDateString()]);
+            ->whereBetween('paid_at', $range);
 
         if ($request->filled('category')) {
             $query->where('category', $request->input('category'));
@@ -29,8 +32,8 @@ class VariableExpenseController extends Controller
         $expenses = $query->orderByDesc('paid_at')->orderByDesc('id')->paginate(25)->withQueryString();
 
         $monthTotal = VariableExpense::query()
-            ->whereBetween('paid_at', [$start->toDateString(), $end->toDateString()])
-            ->when($request->filled('category'), fn($q) => $q->where('category', $request->input('category')))
+            ->whereBetween('paid_at', $range)
+            ->when($request->filled('category'), fn ($q) => $q->where('category', $request->input('category')))
             ->sum('amount');
 
         $categories = VariableExpense::query()
@@ -82,9 +85,9 @@ class VariableExpenseController extends Controller
     {
         return $request->validate([
             'description' => ['required', 'string', 'max:255'],
-            'category'    => ['nullable', 'string', 'max:100'],
-            'amount'      => ['required', 'numeric', 'min:0.01'],
-            'paid_at'     => ['required', 'date'],
+            'category' => ['nullable', 'string', 'max:100'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'paid_at' => ['required', 'date'],
         ]);
     }
 }

@@ -75,7 +75,7 @@ class DashboardOverview
             // Sem receita não há fração a comprometer: fica em branco, não infinito.
             'committed' => $income > 0 ? $expenses / $income : null,
             // A mesma regra do accumulate(): só o ciclo que contém hoje está em curso.
-            'is_current' => Carbon::today()->betweenIncluded($cycle['period_start'], $cycle['period_end']),
+            'is_current' => Carbon::today()->betweenIncluded($cycle['period_opens'], $cycle['period_end']),
             'cards' => $cycle['card_expenses']
                 ->groupBy('card')
                 ->map(fn (Collection $items, string $name) => [

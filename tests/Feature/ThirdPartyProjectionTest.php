@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\CreditCard;
 use App\Models\CreditCardPurchase;
 use App\Models\PurchaseReimbursement;
+use App\Models\Salary;
 use App\Models\VariableIncome;
 use App\Services\ProjectionService;
 use App\Services\ThirdPartyPurchases;
@@ -186,6 +187,31 @@ class ThirdPartyProjectionTest extends TestCase
 
         $this->assertEquals(1000.00, $incomes->sum('amount'));
         $this->assertEquals(396.70, $incomes->firstWhere('description', 'Freela previsto')['amount']);
+    }
+
+    public function test_a_credit_on_the_weekend_before_the_salary_lands_in_the_cycle_about_to_open(): void
+    {
+        // 28/11 (sáb) fica entre o fim de novembro (27/11) e o salário de 30/11.
+        $this->reimburse($this->murilo(), 1012.00, '2026-11-28');
+        VariableIncome::create(['description' => 'Pix', 'amount' => 200.00, 'received_at' => '2026-11-29']);
+
+        $projection = $this->project('2026-11', '2026-12');
+
+        $this->assertEquals(1012.00, $projection['2026-12']['reimbursements']->sum('amount'));
+        $this->assertEquals(200.00, $projection['2026-12']['variable_income']->sum('amount'));
+        $this->assertTrue($projection['2026-11']['reimbursements']->isEmpty());
+    }
+
+    public function test_on_a_loose_day_the_cycle_about_to_open_is_the_current_one(): void
+    {
+        Carbon::setTestNow('2026-11-28');
+        Salary::create(['amount' => 5000.00, 'effective_from' => '2025-01-01']);
+
+        $service = new ProjectionService;
+        $cycles = $service->accumulate($this->project('2026-12', '2027-01'), anchor: 0.0, salaryCredited: null);
+
+        // O salário de 30/11 ainda não caiu: está no que falta do ciclo em curso.
+        $this->assertEquals(5000.00, $cycles['2026-12']['pending']);
     }
 
     private function murilo(string $treatment = CreditCardPurchase::TREATMENT_THIRD_PARTY, bool $expect = false): CreditCardPurchase

@@ -45,6 +45,7 @@ class ProjectionService
                 'month' => $current->copy(),
                 'period_start' => $period['start'],
                 'period_end' => $period['end'],
+                'period_opens' => $period['opens'],
                 'card_expenses' => $cardExpenses,
                 'fixed_expenses' => $this->fixedExpensesForMonth($current),
                 'salary' => $this->salaryForMonth($current),
@@ -193,7 +194,8 @@ class ProjectionService
         $boxes = $investments->yieldingBoxes();
 
         return $projection->map(function (array $month) use (&$running, &$boxes, $today, $salaryCredited, $investments) {
-            $isCurrentCycle = $today->betweenIncluded($month['period_start'], $month['period_end']);
+            // Nos dias soltos antes do salário, o ciclo em curso já é o que vai abrir.
+            $isCurrentCycle = $today->betweenIncluded($month['period_opens'], $month['period_end']);
 
             $month['pending'] = $isCurrentCycle
                 ? $this->pendingForCycle($month, $today, $salaryCredited)
@@ -309,12 +311,7 @@ class ProjectionService
     private function paymentsInCycle(array $month): Collection
     {
         return StatementPayment::with('fixedExpense', 'creditCard')
-            ->whereBetween('paid_at', [
-                $month['period_start']->toDateString(),
-                // O cast `date` grava "Y-m-d 00:00:00". Comparar com a data pura
-                // deixaria de fora tudo que acontece no último dia do ciclo.
-                $month['period_end']->copy()->endOfDay(),
-            ])
+            ->whereBetween('paid_at', BillingPeriod::range($month['month']))
             ->get();
     }
 
@@ -469,13 +466,8 @@ class ProjectionService
      */
     public function reimbursementsForMonth(Carbon $month): Collection
     {
-        $period = BillingPeriod::for($month);
-
         return PurchaseReimbursement::with('purchase', 'income')
-            ->whereBetween('received_at', [
-                $period['start']->toDateString(),
-                $period['end']->copy()->endOfDay(),
-            ])
+            ->whereBetween('received_at', BillingPeriod::range($month))
             ->get()
             ->map(fn (PurchaseReimbursement $r) => [
                 'description' => 'Reembolso '.($r->purchase->third_party_name ?? 'de terceiro').' — '.$r->purchase->description,
@@ -570,30 +562,20 @@ class ProjectionService
 
     public function variableExpensesForMonth(Carbon $month): Collection
     {
-        $period = BillingPeriod::for($month);
-
         return VariableExpense::query()
-            ->whereBetween('paid_at', [
-                $period['start']->toDateString(),
-                $period['end']->copy()->endOfDay(),
-            ])
+            ->whereBetween('paid_at', BillingPeriod::range($month))
             ->get()
             ->map(fn ($e) => ['description' => $e->description, 'amount' => $e->amount, 'paid_at' => $e->paid_at, 'identifier' => $e->identifier]);
     }
 
     public function variableIncomesForMonth(Carbon $month): Collection
     {
-        $period = BillingPeriod::for($month);
-
         // Reembolso entra por reimbursementsForMonth(); transferência entre contas
         // próprias não é receita. A previsão que já foi realizada por créditos do
         // extrato encolhe deles, para o mesmo dinheiro não entrar duas vezes.
         return VariableIncome::query()
             ->income()
-            ->whereBetween('received_at', [
-                $period['start']->toDateString(),
-                $period['end']->copy()->endOfDay(),
-            ])
+            ->whereBetween('received_at', BillingPeriod::range($month))
             ->withSum('realizedBy', 'amount')
             ->get()
             ->map(fn ($i) => [
@@ -628,12 +610,7 @@ class ProjectionService
 
     public function rdbNetForMonth(Carbon $month): float
     {
-        $period = BillingPeriod::for($month);
-
-        $transactions = InvestmentTransaction::whereBetween('transacted_at', [
-            $period['start']->toDateString(),
-            $period['end']->copy()->endOfDay(),
-        ])->get();
+        $transactions = InvestmentTransaction::whereBetween('transacted_at', BillingPeriod::range($month))->get();
 
         $deposits = $transactions->where('type', 'deposit')->sum('amount');
         $withdrawals = $transactions->where('type', 'withdrawal')->sum('amount');

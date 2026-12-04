@@ -39,7 +39,7 @@ class VariableSpendingEstimate
         $cycles = collect(range(self::CYCLES, 1))->map(function (int $back) use ($currentMonth) {
             $month = $currentMonth->copy()->subMonthsNoOverflow($back);
             $period = BillingPeriod::for($month);
-            $range = [$period['start']->toDateString(), $period['end']->copy()->endOfDay()];
+            $range = BillingPeriod::range($month);
 
             $card = (float) CreditCardPurchase::query()
                 ->charged()

@@ -64,7 +64,8 @@ class NubankImportService
         }
 
         $period = BillingPeriod::for(now());
-        $from = $options->from ?? $period['start']->copy()->startOfDay();
+        // Da abertura do ciclo: os dias soltos antes do salário já são dele.
+        $from = $options->from ?? $period['opens']->copy()->startOfDay();
         $to = $options->to ?? now()->endOfDay();
 
         $this->options = $options;
