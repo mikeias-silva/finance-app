@@ -14,6 +14,7 @@ use App\Http\Controllers\NubankImportController;
 use App\Http\Controllers\ProjectionController;
 use App\Http\Controllers\RecurringIncomeController;
 use App\Http\Controllers\SalaryController;
+use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\VariableExpenseController;
 use App\Http\Controllers\VariableIncomeController;
 use Illuminate\Support\Facades\Route;
@@ -43,6 +44,9 @@ Route::resource('/recurring-incomes', RecurringIncomeController::class);
 Route::resource('/variable-incomes', VariableIncomeController::class);
 Route::resource('/variable-expenses', VariableExpenseController::class);
 Route::resource('/purchases', CreditCardPurchaseController::class);
+
+Route::get('/settings', [SettingsController::class, 'edit'])->name('settings.edit');
+Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
 
 // Mesma importação do comando import:pluggy-nubank, disparada pelo dashboard.
 // O caminho não pode começar com 'accounts': RequireAppPassword responde 401 JSON

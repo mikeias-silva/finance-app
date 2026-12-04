@@ -510,6 +510,10 @@
            class="sidebar-link {{ request()->routeIs('salaries.*') ? 'active' : '' }}">
             <i class="bi bi-cash-stack"></i> Salário
         </a>
+        <a href="{{ route('settings.edit') }}"
+           class="sidebar-link {{ request()->routeIs('settings.*') ? 'active' : '' }}">
+            <i class="bi bi-sliders"></i> Ajustes da projeção
+        </a>
     </div>
 
     <div class="sidebar-footer">
