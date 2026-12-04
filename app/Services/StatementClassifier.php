@@ -9,10 +9,14 @@ namespace App\Services;
  */
 class StatementClassifier
 {
-    /** Transferências do próprio titular (apenas confirmação, não entra como receita variável). */
-    private array $salaryPatterns = [
-        'MIKEIAS SILVA GOMES DE AZEVEDO',
-    ];
+    /**
+     * Nomes do titular e contas próprias; sem argumento, vêm de config/finance.php.
+     * Passá-los direto deixa o classificador testável sem subir o app.
+     */
+    public function __construct(
+        private ?array $ownerNames = null,
+        private ?array $ownAccounts = null,
+    ) {}
 
     /**
      * Gastos fixos identificados no extrato.
@@ -22,13 +26,13 @@ class StatementClassifier
      */
     private array $fixedExpensePatterns = [
         'MUNICIPIO DE PONTA GROSSA' => ['label' => 'IPTU',                   'db_description' => 'IPTU Lote'],
-        'BANCO GM S.A'              => ['label' => 'Financiamento Onix',     'db_description' => 'Financiamento Onix'],
-        'MSS VECTRA LOT SPE LTDA'   => ['label' => 'Financiamento Terreno',  'db_description' => 'Financiamento Terreno'],
-        'TIM S A'                   => ['label' => 'Tim',                    'db_description' => 'Tim'],
-        'STAR PROTECAO VEICULAR'    => ['label' => 'Seguro Onix',            'db_description' => 'Seguro Onix'],
-        'BV GARANTIA'               => ['label' => 'Condomínio',             'db_description' => 'Condomínio'],
-        'CARTOES CAIXA VISA PF'     => ['label' => 'Pagamento Cartão Caixa', 'db_description' => null, 'credit_card' => 'Caixa - Visa'],
-        'Pagamento de fatura'       => ['label' => 'Pagamento Fatura Nubank','db_description' => null, 'credit_card' => 'Nubank - Mastercard'],
+        'BANCO GM S.A' => ['label' => 'Financiamento Onix',     'db_description' => 'Financiamento Onix'],
+        'MSS VECTRA LOT SPE LTDA' => ['label' => 'Financiamento Terreno',  'db_description' => 'Financiamento Terreno'],
+        'TIM S A' => ['label' => 'Tim',                    'db_description' => 'Tim'],
+        'STAR PROTECAO VEICULAR' => ['label' => 'Seguro Onix',            'db_description' => 'Seguro Onix'],
+        'BV GARANTIA' => ['label' => 'Condomínio',             'db_description' => 'Condomínio'],
+        'CARTOES CAIXA VISA PF' => ['label' => 'Pagamento Cartão Caixa', 'db_description' => null, 'credit_card' => 'Caixa - Visa'],
+        'Pagamento de fatura' => ['label' => 'Pagamento Fatura Nubank', 'db_description' => null, 'credit_card' => 'Nubank - Mastercard'],
     ];
 
     public function matchFixedExpense(string $description): ?array
@@ -42,9 +46,10 @@ class StatementClassifier
         return null;
     }
 
-    public function isSalary(string $description): bool
+    /** A descrição traz o nome do titular? É o que identifica o salário no CSV. */
+    public function mentionsOwner(string $description): bool
     {
-        foreach ($this->salaryPatterns as $pattern) {
+        foreach ($this->ownerNames ??= config('finance.owner_names', []) as $pattern) {
             if (stripos($description, $pattern) !== false) {
                 return true;
             }
@@ -75,6 +80,37 @@ class StatementClassifier
         }
 
         return $this->onlyDigits($payer) === $this->onlyDigits($receiver);
+    }
+
+    /** Lançamento entre o titular e ele mesmo, pelo documento ou pelo nome. */
+    public function isFromOwner(array $transaction): bool
+    {
+        return $this->isOwnTransfer($transaction['paymentData'] ?? null)
+            || $this->mentionsOwner($transaction['description'] ?? '');
+    }
+
+    /**
+     * Transferência entre duas contas próprias rastreadas no app: o dinheiro só
+     * troca de lugar. Vinda de conta própria não rastreada, é dinheiro novo e
+     * segue como receita. Quem decide é o banco da outra ponta — quem pagou,
+     * num crédito; quem recebeu, num débito.
+     */
+    public function isInternalTransfer(array $transaction): bool
+    {
+        if (! $this->isFromOwner($transaction)) {
+            return false;
+        }
+
+        $side = (float) ($transaction['amount'] ?? 0) > 0 ? 'payer' : 'receiver';
+        $bank = $transaction['paymentData'][$side]['routingNumber'] ?? null;
+
+        if ($bank === null) {
+            return false;
+        }
+
+        return collect($this->ownAccounts ??= config('finance.own_accounts', []))
+            ->contains(fn (array $account) => $account['tracked']
+                && ltrim($this->onlyDigits((string) $account['bank']), '0') === ltrim($this->onlyDigits((string) $bank), '0'));
     }
 
     private function onlyDigits(string $document): string

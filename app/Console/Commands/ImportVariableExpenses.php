@@ -123,7 +123,7 @@ class ImportVariableExpenses extends Command
             }
 
             // Verifica se é recebimento de salário (apenas confirma, não cria receita variável)
-            if ($amount > 0 && $classifier->isSalary($descricao)) {
+            if ($amount > 0 && $classifier->mentionsOwner($descricao)) {
                 $salary   = Salary::where('effective_from', '<=', $date)->orderByDesc('effective_from')->first();
                 $actual   = $amount;
                 $expected = $salary?->amount ?? 0;

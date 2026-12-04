@@ -75,10 +75,7 @@ class SalaryCredit
             return false;
         }
 
-        $isOwn = $this->classifier->isOwnTransfer($transaction['paymentData'] ?? null)
-            || $this->classifier->isSalary($transaction['description'] ?? '');
-
-        if (! $isOwn) {
+        if (! $this->classifier->isFromOwner($transaction)) {
             return false;
         }
 
