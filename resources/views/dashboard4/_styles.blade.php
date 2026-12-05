@@ -72,6 +72,10 @@
     #d3-flow { height: 230px; }
     .d3-flow-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 20px; flex-wrap: wrap; margin: 14px 0 2px; }
     .d3-hint { font-size: .8125rem; color: var(--d3-muted); margin-top: 8px !important; }
+    .d4-tide-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 20px; flex-wrap: wrap; margin: 4px 0 2px; }
+    /* A dica se posiciona pela coluna da linha, não pelo palco inteiro. */
+    .d4-tide-wrap { position: relative; }
+    .d3-legend li[hidden] { display: none; }
 
     .d3-grid { stroke: var(--d3-hair); stroke-width: 1; }
     .d3-zero { stroke: var(--d3-ink); stroke-width: 1.5; }

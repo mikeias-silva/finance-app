@@ -33,10 +33,6 @@
 
     <section class="d3-stage" aria-label="Evolução do saldo em conta">
         <div class="d3-bar">
-            <ul class="d3-legend" aria-label="Legenda do saldo">
-                <li><span class="d3-swatch is-up" aria-hidden="true"></span>Patrimônio, acima de zero</li>
-                <li><span class="d3-swatch is-down" aria-hidden="true"></span>Prejuízo acumulado, abaixo de zero</li>
-            </ul>
             <label class="d3-horizon">
                 <span>Ver <output id="d3-horizon-value">{{ $months }}</output> ciclos</span>
                 <input type="range" id="d3-horizon" min="{{ $minMonths }}" max="{{ $maxMonths }}" step="1" value="{{ $months }}">
@@ -44,13 +40,25 @@
         </div>
 
         <div class="d3-plots" id="d3-plots">
-            <svg id="d3-tide" class="d3-svg" aria-hidden="true"></svg>
+            <div class="d4-tide">
+                <div class="d4-tide-head">
+                    <h2 class="d3-h">Saldo no fim de cada ciclo</h2>
+                    {{-- O item de prejuízo só aparece quando algum ponto visível fica abaixo de zero (o script decide). --}}
+                    <ul class="d3-legend" aria-label="Legenda do saldo">
+                        <li><span class="d3-swatch is-up" aria-hidden="true"></span>Patrimônio, acima de zero</li>
+                        <li id="d4-legend-down" hidden><span class="d3-swatch is-down" aria-hidden="true"></span>Prejuízo acumulado, abaixo de zero</li>
+                    </ul>
+                </div>
+                <div class="d4-tide-wrap">
+                    <svg id="d3-tide" class="d3-svg" aria-hidden="true"></svg>
+                    <div class="d3-tip" id="d3-tip" hidden></div>
+                </div>
+            </div>
             <div class="d3-flow-head">
                 <h2 class="d3-h">Entradas e saídas de cada ciclo</h2>
                 <ul class="d3-legend" id="d3-flow-legend" aria-label="Legenda de entradas e saídas"></ul>
             </div>
             <svg id="d3-flow" class="d3-svg" aria-hidden="true"></svg>
-            <div class="d3-tip" id="d3-tip" hidden></div>
             <input type="range" class="visually-hidden" id="d3-cursor" min="0" value="0" aria-label="Ciclo selecionado no gráfico">
         </div>
         <p class="d3-hint">Clique nos gráficos para escolher um ciclo. No celular, toque ou arraste o dedo. No teclado, use as setas.</p>

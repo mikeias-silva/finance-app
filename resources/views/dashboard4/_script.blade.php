@@ -75,6 +75,21 @@
         return { top, bottom, ticks };
     }
 
+    /* Escala justa da linha de saldo: o topo fica a 8% da amplitude acima do
+       maior valor (sem subir até o próximo tick) e o fundo, quando há negativo,
+       8% abaixo do menor. Só os ticks dentro dessa faixa são desenhados. */
+    function tightScale(low, high, padding = 0.08, bands = 5) {
+        const range = (high - low) || 1000;
+        const rough = range / bands;
+        const power = 10 ** Math.floor(Math.log10(rough));
+        const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= rough);
+        const top = high + range * padding;
+        const bottom = low < 0 ? low - range * padding : 0;
+        const ticks = [];
+        for (let k = Math.ceil(bottom / step); k * step <= top; k++) ticks.push(k * step);
+        return { top, bottom, ticks };
+    }
+
     /* Curva monotônica: passa por todos os pontos sem inventar pico entre eles. */
     function monotonePath(points) {
         if (points.length < 2) return '';
@@ -106,13 +121,19 @@
 
     /* ── Gráfico do saldo ── */
     function drawTide() {
-        const width = plots.clientWidth;
+        // Medido no próprio SVG: a linha pode ocupar só uma coluna do palco.
+        const width = tide.clientWidth;
         const height = tide.clientHeight;
         const narrow = width < 560;
-        const pad = { left: narrow ? 50 : 62, right: narrow ? 16 : 34, top: 28, bottom: 34 };
         const list = visible();
         const values = [anchor.value, ...list.map((c) => c.accumulated)];
-        const { top, bottom, ticks } = niceScale(Math.min(0, ...values), Math.max(0, ...values));
+        const hasLoss = values.some((value) => value < 0);
+        // Com negativo, o rótulo do menor saldo vai para baixo do ponto: a folga
+        // de 8% da escala não basta para ele e a régua de datas não se tocarem.
+        const pad = { left: narrow ? 50 : 62, right: narrow ? 16 : 34, top: 28, bottom: hasLoss ? 58 : 34 };
+        const { top, bottom, ticks } = tightScale(Math.min(0, ...values), Math.max(0, ...values));
+
+        byId('d4-legend-down').hidden = !hasLoss;
 
         // Os ciclos não se espalham pela tela toda: num horizonte curto, a régua
         // de meses fica com um passo máximo e o conjunto vai para o centro.
@@ -157,16 +178,38 @@
         svg('path', { d: line, class: 'd3-line-up', 'clip-path': 'url(#d3-above)' }, chart);
         svg('path', { d: line, class: 'd3-line-down', 'clip-path': 'url(#d3-below)' }, chart);
 
-        const every = monthEvery(width, values.length);
+        // Régua de datas: cada ponto é o saldo no dia em que o ciclo termina.
+        // O selecionado sempre aparece; "Hoje" e a cadência de monthEvery entram
+        // depois, só onde não encostam num rótulo já posto.
+        const step = values.length > 1 ? plotWidth / (values.length - 1) : plotWidth;
+        const every = monthEvery(step);
+        const placed = [];
+        const place = (index, text) => {
+            const cx = x(index);
+            const w = labelWidth(text);
+            if (placed.some((p) => Math.abs(p.cx - cx) < (p.w + w) / 2 + LABEL_GAP)) return false;
+            placed.push({ index, cx, w, text });
+            return true;
+        };
+        place(selected + 1, list[selected].end);
+        place(0, 'Hoje');
         list.forEach((cycle, i) => {
-            if ((i + 1) % every && i !== selected) return;
-            const isSelected = i === selected;
-            svg('text', { class: `d3-month${isSelected ? ' is-sel' : ''}`, x: x(i + 1), y: height - 16, 'text-anchor': 'middle' }, tide, cycle.short);
-            if (cycle.short === 'Jan' || i === 0) {
-                svg('text', { class: 'd3-month-year', x: x(i + 1), y: height - 3, 'text-anchor': 'middle' }, tide, cycle.year);
+            if (i !== selected && (i + 1) % every === 0) place(i + 1, cycle.end);
+        });
+
+        // Ano embaixo do primeiro rótulo de cada ano (com todos os rótulos à
+        // mostra, é o primeiro ciclo e cada Jan).
+        let lastYear = null;
+        placed.sort((a, b) => a.index - b.index).forEach(({ index, cx, text }) => {
+            const isSelected = index === selected + 1;
+            svg('text', { class: `d3-month${isSelected ? ' is-sel' : ''}`, x: cx, y: height - 16, 'text-anchor': 'middle' }, tide, text);
+            if (index === 0) return;
+            const year = list[index - 1].year;
+            if (year !== lastYear) {
+                svg('text', { class: 'd3-month-year', x: cx, y: height - 3, 'text-anchor': 'middle' }, tide, year);
+                lastYear = year;
             }
         });
-        svg('text', { class: 'd3-month', x: x(0), y: height - 16, 'text-anchor': 'middle' }, tide, 'Hoje');
 
         const lowestIndex = values.indexOf(Math.min(...values));
         const lastIndex = values.length - 1;
@@ -202,9 +245,13 @@
         revealed = true;
     }
 
-    function monthEvery(width, count) {
-        const room = (width - 80) / count;
-        return room >= 44 ? 1 : (room >= 22 ? 2 : (room >= 14 ? 3 : 4));
+    /* Largura estimada de um rótulo da régua (12 px; "30/12" ≈ 37 px, negrito incluso). */
+    const labelWidth = (text) => text.length * 7 + 2;
+    const LABEL_GAP = 6;
+
+    /** De quantos em quantos ciclos cabe uma data, dado o passo em px entre ciclos. */
+    function monthEvery(step) {
+        return Math.max(1, Math.ceil((labelWidth('30/12') + LABEL_GAP) / step));
     }
 
     /* ── Gráfico de entradas e saídas: mesma régua de meses do saldo ── */
@@ -290,7 +337,7 @@
         };
         tip.replaceChildren(
             el('strong', '', `${cycle.title}${cycle.current ? ' (atual)' : ''}`),
-            row('Saldo em conta', money(cycle.accumulated)),
+            row(`Saldo em ${cycle.end}`, money(cycle.accumulated)),
             row('Resultado', money(cycle.result, true)),
             row('Rendimento', money(cycle.yield, true)),
             row('Entradas', money(cycle.income)),
@@ -443,13 +490,15 @@
         drawFlow();
     }
 
+    const cursorText = (cycle) => `${cycle.title}, saldo em ${cycle.end}: ${money(cycle.accumulated)}`;
+
     function select(index, { tooltip = false } = {}) {
         const next = Math.max(0, Math.min(months - 1, index));
         if (next === selected && !tooltip) return;
         const changed = next !== selected;
         selected = next;
         cursor.value = next;
-        cursor.setAttribute('aria-valuetext', `${visible()[next].title}, saldo ${money(visible()[next].accumulated)}`);
+        cursor.setAttribute('aria-valuetext', cursorText(visible()[next]));
         if (changed) {
             drawCharts();
             drawCycle();
@@ -477,7 +526,7 @@
 
     /* ── Interação: clicar ou arrastar escolhe o ciclo; passar o mouse não muda nada ── */
     function indexAt(clientX) {
-        const left = plots.getBoundingClientRect().left;
+        const left = tide.getBoundingClientRect().left;
         const px = clientX - left;
         let best = 0;
         let distance = Infinity;
@@ -525,10 +574,12 @@
     });
 
     let resizeFrame = null;
-    new ResizeObserver(() => {
+    const resize = new ResizeObserver(() => {
         cancelAnimationFrame(resizeFrame);
         resizeFrame = requestAnimationFrame(() => { if (geometry) drawCharts(); });
-    }).observe(plots);
+    });
+    resize.observe(plots);
+    resize.observe(tide);
 
     // O tema muda por atributo: os gráficos usam variáveis, só o contraste do
     // preenchimento precisa de um novo desenho.
@@ -536,6 +587,6 @@
 
     drawLegend();
     setHorizon(months, { remember: false });
-    cursor.setAttribute('aria-valuetext', `${visible()[0].title}, saldo ${money(visible()[0].accumulated)}`);
+    cursor.setAttribute('aria-valuetext', cursorText(visible()[0]));
 })();
 </script>
