@@ -14,6 +14,8 @@ use Illuminate\Support\Collection;
  */
 class Dashboard3Controller extends Controller
 {
+    protected const VIEW = 'dashboard3.index';
+
     private const MIN_MONTHS = 3;
 
     private const MAX_MONTHS = 24;
@@ -23,7 +25,7 @@ class Dashboard3Controller extends Controller
         $months = max(self::MIN_MONTHS, min(self::MAX_MONTHS, (int) $request->input('months', 6)));
         $data = $overview->build(self::MAX_MONTHS);
 
-        return view('dashboard3.index', $data + [
+        return view(static::VIEW, $data + [
             'months' => $months,
             'minMonths' => self::MIN_MONTHS,
             'maxMonths' => self::MAX_MONTHS,

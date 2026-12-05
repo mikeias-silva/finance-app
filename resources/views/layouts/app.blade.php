@@ -474,6 +474,10 @@
            class="sidebar-link {{ request()->routeIs('dashboard3') ? 'active' : '' }}">
             <i class="bi bi-water"></i> Dashboard 3
         </a>
+        <a href="{{ route('dashboard4') }}"
+           class="sidebar-link {{ request()->routeIs('dashboard4') ? 'active' : '' }}">
+            <i class="bi bi-bar-chart-line"></i> Dashboard 4
+        </a>
         <a href="{{ route('investments.index') }}"
            class="sidebar-link {{ request()->routeIs('investments.*') ? 'active' : '' }}">
             <i class="bi bi-piggy-bank"></i> Investimentos

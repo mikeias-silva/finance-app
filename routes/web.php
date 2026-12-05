@@ -6,6 +6,7 @@ use App\Http\Controllers\CreditCardController;
 use App\Http\Controllers\CreditCardPurchaseController;
 use App\Http\Controllers\Dashboard2Controller;
 use App\Http\Controllers\Dashboard3Controller;
+use App\Http\Controllers\Dashboard4Controller;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FixedExmpenseController;
 use App\Http\Controllers\InvestmentController;
@@ -35,6 +36,9 @@ Route::get('/dashboard2', [Dashboard2Controller::class, 'index'])->name('dashboa
 
 // Terceira versão: os mesmos números, em gráficos que se mexem sem recarregar a página.
 Route::get('/dashboard3', [Dashboard3Controller::class, 'index'])->name('dashboard3');
+
+// Quarta versão: clone do 3 com os gráficos do topo redesenhados.
+Route::get('/dashboard4', [Dashboard4Controller::class, 'index'])->name('dashboard4');
 
 Route::resource('/projection', ProjectionController::class);
 
