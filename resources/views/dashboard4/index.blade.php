@@ -53,6 +53,8 @@
                     <svg id="d3-tide" class="d3-svg" aria-hidden="true"></svg>
                     <div class="d3-tip" id="d3-tip" hidden></div>
                 </div>
+                {{-- Logo após a linha de saldo: na ordem do Tab, o cursor vem antes da lista. --}}
+                <input type="range" class="visually-hidden" id="d3-cursor" min="0" value="0" aria-label="Ciclo selecionado no gráfico">
             </div>
             {{-- Uma linha por ciclo: o trilho é a receita e os segmentos, as saídas em % dela. --}}
             <section class="d4-commit" aria-labelledby="d4-commit-title">
@@ -62,7 +64,6 @@
                 </div>
                 <ol class="d4-commit-list" id="d4-commit-list"></ol>
             </section>
-            <input type="range" class="visually-hidden" id="d3-cursor" min="0" value="0" aria-label="Ciclo selecionado no gráfico">
         </div>
         <p class="d3-hint">Clique na linha de saldo ou num ciclo da lista para ver o detalhe. No teclado, use as setas no gráfico.</p>
     </section>

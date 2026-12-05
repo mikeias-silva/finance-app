@@ -32,7 +32,8 @@
         const sign = rounded < 0 ? MINUS : (signed && rounded > 0 ? '+' : '');
         return `${sign}R$ ${number(rounded, 2)}`;
     };
-    const whole = (value) => `${value < 0 ? MINUS : ''}R$ ${number(Math.round(value), 0)}`;
+    // O sinal sai do valor já arredondado: entre −0,50 e 0 o resultado é "R$ 0".
+    const whole = (value) => `${Math.round(value) < 0 ? MINUS : ''}R$ ${number(Math.round(value), 0)}`;
     const axis = (value) => {
         if (value === 0) return 'R$ 0';
         const thousands = Math.abs(value) / 1000;
@@ -118,9 +119,7 @@
         const list = visible();
         const values = [anchor.value, ...list.map((c) => c.accumulated)];
         const hasLoss = values.some((value) => value < 0);
-        // Com negativo, o rótulo do menor saldo vai para baixo do ponto: a folga
-        // de 8% da escala não basta para ele e a régua de datas não se tocarem.
-        const pad = { left: narrow ? 50 : 62, right: narrow ? 16 : 34, top: 28, bottom: hasLoss ? 58 : 34 };
+        const pad = { left: narrow ? 50 : 62, right: narrow ? 16 : 34, top: 28, bottom: 34 };
         const { top, bottom, ticks } = tightScale(Math.min(0, ...values), Math.max(0, ...values));
 
         byId('d4-legend-down').hidden = !hasLoss;
@@ -132,13 +131,22 @@
         const start = pad.left + (room - plotWidth) / 2;
         const x = (i) => start + (i / (values.length - 1)) * plotWidth;
         const edge = { left: start, right: start + plotWidth };
+
+        // O rótulo do menor saldo vai para baixo do ponto quando é negativo ou
+        // quando o ponto está colado no de hoje; nos dois casos o fundo ganha
+        // folga para ele não encostar na régua de datas.
+        const lowestIndex = values.indexOf(Math.min(...values));
+        const lastIndex = values.length - 1;
+        const lowestNear = lowestIndex !== 0 && lowestIndex !== lastIndex && x(lowestIndex) - x(0) < LOWEST_NEAR;
+        if (hasLoss) pad.bottom = 58;
+        else if (lowestNear) pad.bottom = 66;
         const y = (value) => pad.top + ((top - value) / (top - bottom)) * (height - pad.top - pad.bottom);
         const zero = y(0);
         const points = values.map((value, i) => ({ x: x(i), y: y(value) }));
         const line = monotonePath(points);
         const area = `${line}L${points[points.length - 1].x},${zero}L${points[0].x},${zero}Z`;
 
-        geometry = { x, width, narrow, pad, edge };
+        geometry = { x, width };
 
         tide.setAttribute('viewBox', `0 0 ${width} ${height}`);
         tide.replaceChildren();
@@ -169,20 +177,29 @@
         svg('path', { d: line, class: 'd3-line-down', 'clip-path': 'url(#d3-below)' }, chart);
 
         // Régua de datas: cada ponto é o saldo no dia em que o ciclo termina.
-        // O selecionado sempre aparece; "Hoje" e a cadência de monthEvery entram
-        // depois, só onde não encostam num rótulo já posto.
+        // "Hoje" e o selecionado sempre aparecem; a cadência de monthEvery entra
+        // depois, só onde não encosta num rótulo já posto.
         const step = values.length > 1 ? plotWidth / (values.length - 1) : plotWidth;
         const every = monthEvery(step);
         const placed = [];
-        const place = (index, text) => {
+        const place = (index, text, align = 'middle') => {
             const cx = x(index);
             const w = labelWidth(text);
-            if (placed.some((p) => Math.abs(p.cx - cx) < (p.w + w) / 2 + LABEL_GAP)) return false;
-            placed.push({ index, cx, w, text });
+            const left = align === 'start' ? cx : cx - w / 2;
+            const right = left + w;
+            if (placed.some((p) => left < p.right + LABEL_GAP && p.left < right + LABEL_GAP)) return false;
+            placed.push({ index, cx, left, right, align, text });
             return true;
         };
-        place(selected + 1, list[selected].end);
         place(0, 'Hoje');
+        // Colado em "Hoje", o selecionado passa a sair do próprio ponto para a
+        // direita. Se nem assim couber, "Hoje" fica quando o selecionado é o
+        // 1º ciclo (o cursor já marca o ponto); nos demais, o selecionado vence.
+        const selectedEnd = list[selected].end;
+        if (!place(selected + 1, selectedEnd) && !place(selected + 1, selectedEnd, 'start') && selected !== 0) {
+            placed.length = 0;
+            place(selected + 1, selectedEnd);
+        }
         list.forEach((cycle, i) => {
             if (i !== selected && (i + 1) % every === 0) place(i + 1, cycle.end);
         });
@@ -190,19 +207,17 @@
         // Ano embaixo do primeiro rótulo de cada ano (com todos os rótulos à
         // mostra, é o primeiro ciclo e cada Jan).
         let lastYear = null;
-        placed.sort((a, b) => a.index - b.index).forEach(({ index, cx, text }) => {
+        placed.sort((a, b) => a.index - b.index).forEach(({ index, cx, align, text }) => {
             const isSelected = index === selected + 1;
-            svg('text', { class: `d3-month${isSelected ? ' is-sel' : ''}`, x: cx, y: height - 16, 'text-anchor': 'middle' }, tide, text);
+            svg('text', { class: `d3-month${isSelected ? ' is-sel' : ''}`, x: cx, y: height - 16, 'text-anchor': align }, tide, text);
             if (index === 0) return;
             const year = list[index - 1].year;
             if (year !== lastYear) {
-                svg('text', { class: 'd3-month-year', x: cx, y: height - 3, 'text-anchor': 'middle' }, tide, year);
+                svg('text', { class: 'd3-month-year', x: cx, y: height - 3, 'text-anchor': align }, tide, year);
                 lastYear = year;
             }
         });
 
-        const lowestIndex = values.indexOf(Math.min(...values));
-        const lastIndex = values.length - 1;
         const dotRadius = list.length > 12 ? 2.5 : 3.5;
 
         values.forEach((value, i) => {
@@ -215,17 +230,59 @@
             }, chart);
         });
 
-        const label = (i, text, note) => {
-            const value = values[i];
-            const anchorX = i === 0 ? 'start' : (i === lastIndex ? 'end' : 'middle');
-            const upward = i === lowestIndex ? value >= 0 : true;
+        // Rótulos de valor: hoje, menor saldo e fim do horizonte. Com muitos
+        // ciclos os pontos ficam a poucos px uns dos outros; as caixas de texto
+        // são estimadas e vence a combinação sem choque que menos sacrifica.
+        const tickBoxes = ticks.map((tick) => textBox({ text: axis(tick), x: edge.left - 10, y: y(tick) + 4, align: 'end', note: true }));
+        const ruler = { left: -Infinity, right: Infinity, top: height - 16 - 12 * .8, bottom: Infinity };
+        const obstacles = [...tickBoxes, ruler];
+        const lines = (i, note, upward, align = i === 0 ? 'start' : (i === lastIndex ? 'end' : 'middle')) => {
             const base = points[i].y + (upward ? -12 : 20);
-            svg('text', { class: `d3-label${value < 0 ? ' is-down' : ''}`, x: points[i].x, y: base, 'text-anchor': anchorX }, chart, text);
-            if (note) svg('text', { class: 'd3-label is-note', x: points[i].x, y: base + (upward ? -15 : 15), 'text-anchor': anchorX }, chart, note);
+            const out = [{ i, text: whole(values[i]), x: points[i].x, y: base, align, note: false }];
+            if (note) out.push({ i, text: note, x: points[i].x, y: base + (upward ? -15 : 15), align, note: true });
+            return out;
         };
-        label(0, whole(values[0]), anchor.readShort ? `lido em ${anchor.readShort}` : 'estimado');
-        if (lowestIndex !== 0 && lowestIndex !== lastIndex) label(lowestIndex, whole(values[lowestIndex]), 'menor saldo');
-        if (lastIndex !== 0) label(lastIndex, whole(values[lastIndex]), lowestIndex === lastIndex ? 'menor saldo' : 'fim do horizonte');
+        // Variantes de cada rótulo, da preferida à que mais perde. O menor saldo
+        // (opcional) ainda pode sair do ponto para a direita, longe do eixo.
+        const variants = (i, note, upward, { optional = false } = {}) => [
+            { cost: 0, lines: lines(i, note, upward) },
+            { cost: 1, lines: lines(i, note, !upward) },
+            ...(optional ? [{ cost: .5, lines: lines(i, note, upward, 'start') }, { cost: 1.5, lines: lines(i, note, !upward, 'start') }] : []),
+            { cost: 3, lines: lines(i, null, upward) },
+            { cost: 4, lines: lines(i, null, !upward) },
+            ...(optional ? [{ cost: 10, lines: [] }] : []),
+        ];
+        // Hoje fica sempre em cima; a nota "lido em" é a primeira a sair.
+        const todayNote = anchor.readShort ? `lido em ${anchor.readShort}` : 'estimado';
+        const groups = [[{ cost: 0, lines: lines(0, todayNote, true) }, { cost: 2, lines: lines(0, null, true) }]];
+        if (lastIndex !== 0) {
+            const endUp = lowestIndex === lastIndex ? values[lastIndex] >= 0 : true;
+            groups.push(variants(lastIndex, lowestIndex === lastIndex ? 'menor saldo' : 'fim do horizonte', endUp));
+        }
+        if (lowestIndex !== 0 && lowestIndex !== lastIndex) {
+            // Perto de hoje, o menor saldo tenta primeiro embaixo do ponto.
+            groups.push(variants(lowestIndex, 'menor saldo', lowestNear ? false : values[lowestIndex] >= 0, { optional: true }));
+        }
+        let best = null;
+        const search = (k, chosen) => {
+            if (k === groups.length) {
+                const boxes = chosen.flatMap((v) => v.lines).map(textBox);
+                let clashes = 0;
+                boxes.forEach((box, a) => {
+                    clashes += obstacles.filter((o) => overlaps(box, o)).length;
+                    clashes += boxes.slice(a + 1).filter((o) => overlaps(box, o)).length;
+                });
+                const score = clashes * 100 + chosen.reduce((sum, v) => sum + v.cost, 0);
+                if (!best || score < best.score) best = { score, chosen };
+                return;
+            }
+            groups[k].forEach((variant) => search(k + 1, [...chosen, variant]));
+        };
+        search(0, []);
+        best.chosen.flatMap((v) => v.lines).forEach(({ i, text, x: lx, y: ly, align, note }) => {
+            const tone = note ? ' is-note' : (values[i] < 0 ? ' is-down' : '');
+            svg('text', { class: `d3-label${tone}`, x: lx, y: ly, 'text-anchor': align }, chart, text);
+        });
 
         const sx = x(selected + 1);
         svg('line', { class: 'd3-cursor', x1: sx, x2: sx, y1: pad.top - 12, y2: height - pad.bottom + 6 }, tide);
@@ -238,6 +295,19 @@
     /* Largura estimada de um rótulo da régua (12 px; "30/12" ≈ 37 px, negrito incluso). */
     const labelWidth = (text) => text.length * 7 + 2;
     const LABEL_GAP = 6;
+
+    /** Distância, em px, abaixo da qual o menor saldo está "colado" no ponto de hoje. */
+    const LOWEST_NEAR = 60;
+
+    /* Caixa estimada de um rótulo de valor (12,5 px seminegrito) ou de nota (11,5 px),
+       com folga para cima: a largura por caractere é a do pior caso. */
+    function textBox({ text, x, y, align, note }) {
+        const size = note ? 11.5 : 12.5;
+        const w = text.length * (note ? 6.4 : 7.6);
+        const left = align === 'start' ? x : (align === 'end' ? x - w : x - w / 2);
+        return { left, right: left + w, top: y - size * .8, bottom: y + size * .25 };
+    }
+    const overlaps = (a, b) => a.left < b.right + 2 && b.left < a.right + 2 && a.top < b.bottom + 2 && b.top < a.bottom + 2;
 
     /** De quantos em quantos ciclos cabe uma data, dado o passo em px entre ciclos. */
     function monthEvery(step) {

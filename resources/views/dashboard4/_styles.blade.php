@@ -66,8 +66,8 @@
     .d3-horizon input { width: min(240px, 42vw); accent-color: var(--d3-up); cursor: ew-resize; }
 
     .d3-plots { position: relative; }
-    /* O cursor do teclado vive no palco, mas quem ele move é a linha de saldo. */
-    .d3-plots:has(#d3-cursor:focus-visible) .d4-tide-wrap { outline: 2px solid var(--d3-up); outline-offset: 4px; }
+    /* O cursor do teclado fica logo após a linha de saldo e é ela que ganha o contorno. */
+    .d4-tide:has(#d3-cursor:focus-visible) .d4-tide-wrap { outline: 2px solid var(--d3-up); outline-offset: 4px; }
     .d3-svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; cursor: pointer; user-select: none; }
     #d3-tide { height: clamp(280px, 44vh, 430px); }
     .d3-hint { font-size: .8125rem; color: var(--d3-muted); margin-top: 8px !important; }
