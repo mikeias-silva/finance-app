@@ -12,7 +12,8 @@
 
     const plots = byId('d3-plots');
     const tide = byId('d3-tide');
-    const flow = byId('d3-flow');
+    const commitSection = document.querySelector('.d4-commit');
+    const commitList = byId('d4-commit-list');
     const tip = byId('d3-tip');
     const cursor = byId('d3-cursor');
     const horizon = byId('d3-horizon');
@@ -21,6 +22,7 @@
     let selected = 0;
     let revealed = false;
     let geometry = null;
+    let commitMonths = null;
 
     /* ── Formatação ── */
     const MINUS = '−';
@@ -63,18 +65,6 @@
     }
 
     /* ── Escala ── */
-    function niceScale(low, high, padding = 0.14, bands = 4) {
-        const range = (high - low) || 1000;
-        const rough = range / bands;
-        const power = 10 ** Math.floor(Math.log10(rough));
-        const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= rough);
-        const top = Math.ceil((high + range * padding) / step) * step;
-        const bottom = low < 0 ? Math.floor((low - range * padding) / step) * step : 0;
-        const ticks = [];
-        for (let tick = bottom; tick <= top + step / 2; tick += step) ticks.push(Math.round(tick));
-        return { top, bottom, ticks };
-    }
-
     /* Escala justa da linha de saldo: o topo fica a 8% da amplitude acima do
        maior valor (sem subir até o próximo tick) e o fundo, quando há negativo,
        8% abaixo do menor. Só os ticks dentro dessa faixa são desenhados. */
@@ -116,7 +106,7 @@
         return cycles.slice(0, months);
     }
 
-    /** Distância máxima, em px, entre um ciclo e o seguinte nos dois gráficos. */
+    /** Distância máxima, em px, entre um ciclo e o seguinte na linha de saldo. */
     const MAX_MONTH_STEP = 110;
 
     /* ── Gráfico do saldo ── */
@@ -254,56 +244,85 @@
         return Math.max(1, Math.ceil((labelWidth('30/12') + LABEL_GAP) / step));
     }
 
-    /* ── Gráfico de entradas e saídas: mesma régua de meses do saldo ── */
-    function drawFlow() {
-        const width = plots.clientWidth;
-        const height = flow.clientHeight;
-        const { x, edge } = geometry;
-        const list = visible();
-        const top = Math.max(1, ...list.map((c) => c.income));
-        const low = Math.max(1, ...list.map((c) => c.expenses));
-        const scale = niceScale(-low, top, 0.01, 3);
-        const y = (value) => 6 + ((scale.top - value) / (scale.top - scale.bottom)) * (height - 12);
-        const zero = y(0);
-        const step = list.length > 1 ? x(2) - x(1) : 120;
-        const barWidth = Math.max(3, Math.min(30, step * 0.5));
+    /* ── Receita comprometida: uma linha por ciclo ── */
+    const desktop = window.matchMedia('(min-width: 992px)');
 
-        flow.setAttribute('viewBox', `0 0 ${width} ${height}`);
-        flow.replaceChildren();
+    /* Resultado arredondado com o sinal sempre à mostra: "+R$ 725", "−R$ 1.821". */
+    const signedWhole = (value) => `${Math.round(value) > 0 ? '+' : ''}${whole(value)}`;
 
-        scale.ticks.forEach((tick) => {
-            if (tick !== 0) svg('line', { class: 'd3-grid', x1: edge.left, x2: edge.right, y1: y(tick), y2: y(tick) }, flow);
-            svg('text', { class: `d3-axis${tick === 0 ? ' is-zero' : ''}`, x: edge.left - 10, y: y(tick) + 4, 'text-anchor': 'end' }, flow, axis(tick));
-        });
+    function commitRow(cycle, index, ratio, showYear) {
+        const button = el('button', 'd4-row');
+        button.type = 'button';
+        button.dataset.index = index;
 
-        svg('rect', { class: 'd3-col is-sel', x: x(selected + 1) - step / 2, y: 0, width: step, height, rx: 6 }, flow).style.opacity = .7;
+        const month = el('span', 'd4-row-month', cycle.short);
+        if (showYear) month.append(el('small', '', cycle.year));
 
-        const radius = Math.min(4, barWidth / 2);
-        list.forEach((cycle, i) => {
-            const cx = x(i + 1);
-            const left = cx - barWidth / 2;
-
-            if (cycle.income > 0) {
-                const yTop = y(cycle.income);
-                svg('path', { class: 'd3-in', d: `M${left},${zero - 1}V${yTop + radius}Q${left},${yTop} ${left + radius},${yTop}H${left + barWidth - radius}Q${left + barWidth},${yTop} ${left + barWidth},${yTop + radius}V${zero - 1}Z` }, flow);
-            }
-
-            let cursorY = zero + 1;
-            const parts = stack(cycle).filter((part) => part.total > 0);
-            parts.forEach((part, j) => {
-                const h = Math.max(1, y(0 - part.total) - zero - 2);
-                const isLast = j === parts.length - 1;
-                const r = isLast ? Math.min(radius, h) : 0;
-                const bottomY = cursorY + h;
-                svg('path', {
-                    class: `d3-s-${part.slot}`,
-                    d: `M${left},${cursorY}H${left + barWidth}V${bottomY - r}Q${left + barWidth},${bottomY} ${left + barWidth - r},${bottomY}H${left + r}Q${left},${bottomY} ${left},${bottomY - r}Z`,
-                }, flow);
-                cursorY = bottomY + 2;
+        const track = el('span', 'd4-track');
+        track.setAttribute('aria-hidden', 'true');
+        let share;
+        if (cycle.income > 0) {
+            // O trilho cinza é a receita (até a marca de 100%); as saídas vêm por
+            // cima, na ordem das séries, na mesma escala em todas as linhas.
+            const mark = 100 / ratio;
+            const income = el('span', 'd4-income');
+            income.style.width = `${mark}%`;
+            const parts = el('span', 'd4-fill');
+            stack(cycle).filter((part) => part.total > 0).forEach((part) => {
+                const segment = el('span', `d3-s-${part.slot}`);
+                segment.style.width = `${(part.total / cycle.income) * mark}%`;
+                segment.title = `${part.label}: ${money(part.total)}`;
+                parts.append(segment);
             });
+            const limit = el('span', 'd4-limit');
+            limit.style.left = `${mark}%`;
+            track.append(income, parts, limit);
+            share = `${cycle.committed}% da receita comprometida`;
+        } else {
+            track.classList.add('is-empty');
+            track.textContent = 'sem receita';
+            share = 'sem receita';
+        }
+
+        const tone = Math.round(cycle.result) > 0 ? ' positive' : (Math.round(cycle.result) < 0 ? ' negative' : '');
+        const result = el('span', `d4-row-result${tone}`, signedWhole(cycle.result));
+
+        button.setAttribute('aria-label', `${cycle.title}: ${share}, resultado ${signedWhole(cycle.result)}`);
+        button.append(month, track, result);
+        button.addEventListener('click', () => select(index));
+
+        const li = el('li');
+        li.append(button);
+        return li;
+    }
+
+    function drawCommit() {
+        const list = visible();
+
+        // As linhas só mudam com o horizonte; ao trocar de ciclo, só a marca de
+        // seleção muda, e o botão com foco continua no lugar.
+        if (commitMonths !== months) {
+            const ratio = list
+                .filter((cycle) => cycle.income > 0)
+                .reduce((max, cycle) => Math.max(max, cycle.expenses / cycle.income), 1);
+            fill(commitList, ...list.map((cycle, i) => commitRow(cycle, i, ratio, i === 0 || cycle.year !== list[i - 1].year)));
+            commitMonths = months;
+        }
+
+        commitList.querySelectorAll('.d4-row').forEach((button) => {
+            if (Number(button.dataset.index) === selected) button.setAttribute('aria-current', 'true');
+            else button.removeAttribute('aria-current');
         });
 
-        svg('line', { class: 'd3-zero', x1: edge.left, x2: edge.right, y1: zero, y2: zero }, flow);
+        // No desktop a lista acompanha a altura da linha de saldo, sem rolagem;
+        // no celular, empilhada, cada linha tem altura fixa (CSS).
+        if (desktop.matches) {
+            const head = commitList.getBoundingClientRect().top - commitSection.getBoundingClientRect().top;
+            const row = Math.max(16, Math.min(30, (tide.clientHeight - head) / list.length));
+            commitList.style.setProperty('--d4-row', `${Math.floor(row)}px`);
+        } else {
+            commitList.style.removeProperty('--d4-row');
+        }
     }
 
     /* As saídas de um ciclo na ordem fixa das séries, somando "Outras faturas". */
@@ -315,8 +334,7 @@
     }
 
     function drawLegend() {
-        const items = [el('li')];
-        items[0].append(el('span', 'd3-swatch'), 'Entradas');
+        const items = [];
         data.series
             .filter((series) => cycles.some((cycle) => cycle.groups.some((g) => g.id === series.id)))
             .forEach((series) => {
@@ -324,7 +342,10 @@
                 li.append(el('span', `d3-swatch d3-s-${series.slot}`), series.label);
                 items.push(li);
             });
-        fill(byId('d3-flow-legend'), ...items);
+        const free = el('li');
+        free.append(el('span', 'd3-swatch d4-swatch-free'), 'Sobra');
+        items.push(free);
+        fill(byId('d4-commit-legend'), ...items);
     }
 
     /* ── Dica flutuante ── */
@@ -487,7 +508,7 @@
     /* ── Estado ── */
     function drawCharts() {
         drawTide();
-        drawFlow();
+        drawCommit();
     }
 
     const cursorText = (cycle) => `${cycle.title}, saldo em ${cycle.end}: ${money(cycle.accumulated)}`;
@@ -537,26 +558,25 @@
         return best;
     }
 
-    [tide, flow].forEach((chart) => {
-        chart.addEventListener('pointerdown', (event) => {
-            if (event.pointerType !== 'mouse') chart.setPointerCapture(event.pointerId);
+    tide.addEventListener('pointerdown', (event) => {
+        if (event.pointerType !== 'mouse') tide.setPointerCapture(event.pointerId);
+        select(indexAt(event.clientX), { tooltip: true });
+    });
+    tide.addEventListener('pointermove', (event) => {
+        if (event.buttons || event.pointerType === 'touch') {
             select(indexAt(event.clientX), { tooltip: true });
-        });
-        chart.addEventListener('pointermove', (event) => {
-            if (event.buttons || event.pointerType === 'touch') {
-                select(indexAt(event.clientX), { tooltip: true });
-            }
-        });
-        chart.addEventListener('pointerleave', () => { tip.hidden = true; });
-        chart.addEventListener('pointerup', (event) => {
-            if (event.pointerType !== 'mouse') tip.hidden = true;
-        });
+        }
+    });
+    tide.addEventListener('pointerleave', () => { tip.hidden = true; });
+    tide.addEventListener('pointerup', (event) => {
+        if (event.pointerType !== 'mouse') tip.hidden = true;
     });
 
     cursor.addEventListener('input', () => select(Number(cursor.value), { tooltip: true }));
     cursor.addEventListener('blur', () => { tip.hidden = true; });
     // No clique, não no pointerdown: o navegador tira o foco logo depois do pressionar.
-    plots.addEventListener('click', () => cursor.focus({ preventScroll: true }));
+    // Só na linha de saldo: os botões da lista ficam com o próprio foco.
+    document.querySelector('.d4-tide-wrap').addEventListener('click', () => cursor.focus({ preventScroll: true }));
 
     horizon.addEventListener('input', () => {
         tip.hidden = true;

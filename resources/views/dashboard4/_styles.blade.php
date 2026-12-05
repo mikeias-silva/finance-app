@@ -65,17 +65,43 @@
     .d3-horizon output { font-variant-numeric: tabular-nums; }
     .d3-horizon input { width: min(240px, 42vw); accent-color: var(--d3-up); cursor: ew-resize; }
 
-    .d3-plots { position: relative; border-radius: 8px; }
-    .d3-plots:has(#d3-cursor:focus-visible) { outline: 2px solid var(--d3-up); outline-offset: 4px; }
+    .d3-plots { position: relative; }
+    /* O cursor do teclado vive no palco, mas quem ele move é a linha de saldo. */
+    .d3-plots:has(#d3-cursor:focus-visible) .d4-tide-wrap { outline: 2px solid var(--d3-up); outline-offset: 4px; }
     .d3-svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; cursor: pointer; user-select: none; }
     #d3-tide { height: clamp(280px, 44vh, 430px); }
-    #d3-flow { height: 230px; }
-    .d3-flow-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 20px; flex-wrap: wrap; margin: 14px 0 2px; }
     .d3-hint { font-size: .8125rem; color: var(--d3-muted); margin-top: 8px !important; }
     .d4-tide-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 20px; flex-wrap: wrap; margin: 4px 0 2px; }
     /* A dica se posiciona pela coluna da linha, não pelo palco inteiro. */
-    .d4-tide-wrap { position: relative; }
+    .d4-tide-wrap { position: relative; border-radius: 8px; }
     .d3-legend li[hidden] { display: none; }
+
+    /* ── Receita comprometida: linha de saldo à esquerda, lista à direita ── */
+    .d4-commit { margin-top: 22px; }
+    .d4-commit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 20px; flex-wrap: wrap; margin: 4px 0 8px; }
+    .d4-swatch-free { background: var(--d3-free); box-shadow: inset 0 0 0 1px var(--d3-hair); }
+    .d4-commit-list { --d4-row: 28px; list-style: none; margin: 0; padding: 0; }
+    .d4-row { display: grid; grid-template-columns: 4.75em minmax(0, 1fr) 6.5em; align-items: center; gap: 10px; width: 100%; height: var(--d4-row); padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: .8125rem; line-height: 1; text-align: left; cursor: pointer; }
+    .d4-row:hover { background: color-mix(in srgb, var(--d3-free) 55%, transparent); }
+    .d4-row[aria-current="true"] { background: var(--d3-free); }
+    .d4-row:focus-visible { outline: 2px solid var(--d3-up); outline-offset: -2px; }
+    .d4-row-month { white-space: nowrap; }
+    .d4-row-month small { margin-left: 3px; font-size: .6875rem; color: var(--d3-muted); }
+    .d4-row[aria-current="true"] .d4-row-month { font-weight: 700; }
+    .d4-row-result { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .d4-track { position: relative; display: block; height: clamp(8px, calc(var(--d4-row) * .5), 14px); }
+    .d4-track.is-empty { height: auto; font-size: .75rem; color: var(--d3-muted); }
+    .d4-income { position: absolute; inset: 0 auto 0 0; background: var(--d3-free); border-radius: 3px; }
+    /* Na linha selecionada o fundo já é --d3-free: o trilho escurece para não sumir. */
+    .d4-row[aria-current="true"] .d4-income { background: color-mix(in srgb, var(--d3-muted) 30%, var(--d3-free)); }
+    .d4-fill { position: absolute; inset: 0; display: flex; border-radius: 3px; overflow: hidden; }
+    .d4-fill > span { flex: none; height: 100%; min-width: 2px; }
+    .d4-fill > span + span { box-shadow: inset 1px 0 0 var(--body-bg); }
+    .d4-limit { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--d3-ink); }
+    @media (min-width: 992px) {
+        .d3-plots { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+        .d4-commit { margin-top: 0; }
+    }
 
     .d3-grid { stroke: var(--d3-hair); stroke-width: 1; }
     .d3-zero { stroke: var(--d3-ink); stroke-width: 1.5; }
@@ -96,9 +122,6 @@
     .d3-label.is-down { fill: var(--d3-down-text); }
     .d3-label.is-note { font-weight: 400; font-size: 11.5px; fill: var(--d3-muted); }
     .d3-cursor { stroke: var(--d3-ink); stroke-width: 1; stroke-dasharray: 3 3; }
-    .d3-col { fill: transparent; }
-    .d3-col.is-sel { fill: var(--d3-free); }
-    .d3-in { fill: var(--d3-up); }
     .d3-s-1 { fill: var(--d3-s1); background: var(--d3-s1); }
     .d3-s-2 { fill: var(--d3-s2); background: var(--d3-s2); }
     .d3-s-3 { fill: var(--d3-s3); background: var(--d3-s3); }
@@ -234,6 +257,6 @@
         .d3-chev { transition: none; }
     }
     @media (forced-colors: active) {
-        .d3-share-bar > span, .d3-swatch, .d3-group-key { forced-color-adjust: none; }
+        .d3-share-bar > span, .d3-swatch, .d3-group-key, .d4-track > span, .d4-fill > span { forced-color-adjust: none; }
     }
 </style>

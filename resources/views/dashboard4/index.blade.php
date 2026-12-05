@@ -54,14 +54,17 @@
                     <div class="d3-tip" id="d3-tip" hidden></div>
                 </div>
             </div>
-            <div class="d3-flow-head">
-                <h2 class="d3-h">Entradas e saídas de cada ciclo</h2>
-                <ul class="d3-legend" id="d3-flow-legend" aria-label="Legenda de entradas e saídas"></ul>
-            </div>
-            <svg id="d3-flow" class="d3-svg" aria-hidden="true"></svg>
+            {{-- Uma linha por ciclo: o trilho é a receita e os segmentos, as saídas em % dela. --}}
+            <section class="d4-commit" aria-labelledby="d4-commit-title">
+                <div class="d4-commit-head">
+                    <h2 class="d3-h" id="d4-commit-title">Quanto da receita já está comprometido</h2>
+                    <ul class="d3-legend" id="d4-commit-legend" aria-label="Legenda da receita comprometida"></ul>
+                </div>
+                <ol class="d4-commit-list" id="d4-commit-list"></ol>
+            </section>
             <input type="range" class="visually-hidden" id="d3-cursor" min="0" value="0" aria-label="Ciclo selecionado no gráfico">
         </div>
-        <p class="d3-hint">Clique nos gráficos para escolher um ciclo. No celular, toque ou arraste o dedo. No teclado, use as setas.</p>
+        <p class="d3-hint">Clique na linha de saldo ou num ciclo da lista para ver o detalhe. No teclado, use as setas no gráfico.</p>
     </section>
 
     <section class="d3-cycle" id="d3-cycle" aria-labelledby="d3-cycle-title">
