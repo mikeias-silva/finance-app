@@ -33,12 +33,13 @@ class CreditCardPurchase extends Model
 
     protected $fillable = [
         'credit_card_id', 'description', 'total_amount', 'installments', 'purchased_at',
-        'excluded_from_projection', 'third_party_name', 'expect_reimbursement',
+        'excluded_from_projection', 'third_party_name', 'expect_reimbursement', 'keep_pending_in_projection',
     ];
 
     protected $casts = [
         'excluded_from_projection' => 'boolean',
         'expect_reimbursement' => 'boolean',
+        'keep_pending_in_projection' => 'boolean',
     ];
 
     public static function isAdjustment(string $description): bool

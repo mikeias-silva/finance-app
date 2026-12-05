@@ -12,6 +12,7 @@ use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\LoginController;
 use App\Http\Controllers\NubankImportController;
 use App\Http\Controllers\ProjectionController;
+use App\Http\Controllers\PurchaseReimbursementController;
 use App\Http\Controllers\RecurringIncomeController;
 use App\Http\Controllers\SalaryController;
 use App\Http\Controllers\SettingsController;
@@ -44,6 +45,10 @@ Route::resource('/recurring-incomes', RecurringIncomeController::class);
 Route::resource('/variable-incomes', VariableIncomeController::class);
 Route::resource('/variable-expenses', VariableExpenseController::class);
 Route::resource('/purchases', CreditCardPurchaseController::class);
+
+// Confirmar à mão a devolução de uma compra de terceiro, escolhendo o crédito da conta.
+Route::get('/purchases/{purchase}/reimbursements/create', [PurchaseReimbursementController::class, 'create'])->name('purchases.reimbursements.create');
+Route::post('/purchases/{purchase}/reimbursements', [PurchaseReimbursementController::class, 'store'])->name('purchases.reimbursements.store');
 
 Route::get('/settings', [SettingsController::class, 'edit'])->name('settings.edit');
 Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');

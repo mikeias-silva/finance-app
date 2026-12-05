@@ -111,6 +111,7 @@ class CreditCardPurchaseController extends Controller
             'third_party_name' => $thirdParty ? trim($data['third_party_name']) : null,
             // Checkbox desmarcado não vem no formulário.
             'expect_reimbursement' => $thirdParty && $request->boolean('expect_reimbursement'),
+            'keep_pending_in_projection' => $thirdParty && $request->boolean('keep_pending_in_projection'),
         ] + $data;
     }
 }

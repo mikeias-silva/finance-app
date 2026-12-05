@@ -17,11 +17,23 @@ use Illuminate\Support\Collection;
  */
 class ThirdPartyPurchases
 {
+    public const STATUS_CONFIRMED = 'confirmed';
+
+    public const STATUS_ADVANCED = 'advanced';
+
+    public const STATUS_EXPECTED = 'expected';
+
+    public const STATUS_PENDING = 'pending';
+
+    public const STATUS_LABELS = [
+        self::STATUS_CONFIRMED => 'Confirmada',
+        self::STATUS_ADVANCED => 'Adiantada',
+        self::STATUS_EXPECTED => 'Prevista',
+        self::STATUS_PENDING => 'Pendente',
+    ];
+
     /** Folga depois da última parcela para uma devolução feita com atraso. */
     private const GRACE_MONTHS = 3;
-
-    /** Quantas parcelas a receber o painel mostra por compra. */
-    private const UPCOMING = 3;
 
     public function __construct(
         private readonly ProjectionService $projection,
@@ -30,10 +42,14 @@ class ThirdPartyPurchases
 
     /**
      * A compra de terceiro que este crédito do extrato devolve, se dá para dizer
-     * com segurança. O nome do dono na descrição decide entre as compras; sem
-     * ele, só um valor que seja múltiplo exato da parcela de uma única compra —
-     * quem devolve manda uma ou mais parcelas inteiras (R$ 1.012 = 2 × R$ 506).
-     * Na dúvida, nenhuma: o crédito entra como receita e o titular classifica.
+     * com segurança. Quem devolve manda parcelas inteiras (R$ 1.012 = 2 × R$ 506):
+     * valor quebrado não é reembolso, mesmo vindo do dono da compra — a pessoa
+     * também manda Pix por outros motivos.
+     *
+     * Com nome na descrição, ele precisa ser o do dono; se a pessoa tem mais de
+     * uma compra que fecha com o valor, vai para a mais antiga. Sem nome, o valor
+     * precisa fechar com uma única compra. Na dúvida, nenhuma: o crédito entra
+     * como receita e o titular liga à mão.
      */
     public function purchaseForCredit(array $transaction): ?CreditCardPurchase
     {
@@ -46,18 +62,15 @@ class ThirdPartyPurchases
         $date = Carbon::parse($transaction['date'])->startOfDay();
         $description = $transaction['description'] ?? '';
 
-        $open = $this->purchases()->filter(fn (CreditCardPurchase $p) => $this->canReceive($p, $amount, $date));
+        $candidates = $this->purchases()->filter(fn (CreditCardPurchase $p) => $this->canReceive($p, $amount, $date)
+            && $this->isWholeInstallments($p, $amount));
 
-        $named = $open->filter(fn (CreditCardPurchase $p) => $this->matcher->containsAllWords($p->third_party_name, $description));
-
-        if ($named->count() === 1) {
-            return $named->first();
+        if ($this->payerName($description) === null) {
+            return $candidates->count() === 1 ? $candidates->first() : null;
         }
 
-        $byValue = ($named->isNotEmpty() ? $named : $open)
-            ->filter(fn (CreditCardPurchase $p) => $this->isWholeInstallments($p, $amount));
-
-        return $byValue->count() === 1 ? $byValue->first() : null;
+        return $candidates
+            ->first(fn (CreditCardPurchase $p) => $this->matcher->containsAllWords($p->third_party_name, $description));
     }
 
     /** Liga o crédito à compra. Reclassificar o mesmo crédito troca a compra, não duplica. */
@@ -101,17 +114,81 @@ class ThirdPartyPurchases
     }
 
     /**
+     * Cada parcela da compra com o seu status. O dinheiro devolvido é aplicado
+     * em ordem, da parcela 1 em diante:
+     * - coberta por Pix recebido antes do fechamento da fatura dela: Adiantada;
+     * - coberta no fechamento ou depois: Confirmada (com o Pix que a completou);
+     * - não coberta, fatura ainda por vencer: Prevista;
+     * - não coberta, fatura vencida: Pendente.
+     * A coberta em parte segue Prevista ou Pendente, com o que falta.
+     */
+    public function installments(CreditCardPurchase $purchase, ?Carbon $today = null): Collection
+    {
+        $today = ($today ?? Carbon::today())->copy()->startOfDay();
+        $amount = $purchase->installmentAmount();
+
+        // Cada reembolso com o quanto dele ainda não foi aplicado.
+        $pool = $purchase->reimbursements()->with('income')->orderBy('received_at')->orderBy('id')->get()
+            ->map(fn (PurchaseReimbursement $r) => ['reimbursement' => $r, 'left' => (float) $r->amount])
+            ->all();
+        $cursor = 0;
+
+        return collect($this->projection->installmentSchedule($purchase))->map(function (array $o) use ($amount, $today, &$pool, &$cursor) {
+            $covered = 0.0;
+            $completedBy = null;
+
+            while ($covered < $amount - 0.005 && $cursor < count($pool)) {
+                $take = min($pool[$cursor]['left'], $amount - $covered);
+                $covered = round($covered + $take, 2);
+                $pool[$cursor]['left'] = round($pool[$cursor]['left'] - $take, 2);
+                $completedBy = $pool[$cursor]['reimbursement'];
+
+                if ($pool[$cursor]['left'] <= 0.005) {
+                    $cursor++;
+                }
+            }
+
+            $missing = round(max(0, $amount - $covered), 2);
+
+            $status = match (true) {
+                $missing <= 0 && $completedBy->received_at->lt($o['closing']) => self::STATUS_ADVANCED,
+                $missing <= 0 => self::STATUS_CONFIRMED,
+                $o['due']->lt($today) => self::STATUS_PENDING,
+                default => self::STATUS_EXPECTED,
+            };
+
+            return [
+                'installment' => $o['installment'],
+                'month' => $o['month'],
+                'closing' => $o['closing'],
+                'due' => $o['due'],
+                'amount' => $amount,
+                'covered' => $covered,
+                'missing' => $missing,
+                'status' => $status,
+                'label' => self::STATUS_LABELS[$status],
+                // O Pix que fechou a parcela: data e descrição do extrato.
+                'confirmed_at' => $missing <= 0 ? $completedBy->received_at : null,
+                'confirmed_by' => $missing <= 0
+                    ? ($completedBy->income?->description ?? $completedBy->notes ?? 'Registro manual')
+                    : null,
+            ];
+        });
+    }
+
+    /**
      * A situação de cada compra de terceiro ainda em curso, agrupada por dono:
-     * total, recebido, adiantado (devolvido antes de a parcela vencer), em
-     * atraso (venceu e não voltou), falta receber e as próximas parcelas.
+     * total, recebido, adiantado, pendente, falta receber e cada parcela.
      */
     public function ledger(?Carbon $today = null): Collection
     {
-        $currentMonth = Carbon::instance(BillingPeriod::current($today)['end'])->startOfMonth();
+        $today = ($today ?? Carbon::today())->copy()->startOfDay();
 
         return $this->purchases()
-            ->map(fn (CreditCardPurchase $p) => $this->summary($p, $currentMonth))
-            ->filter(fn (array $s) => $s['remaining'] > 0 || $s['last_month']->gte($currentMonth))
+            ->map(fn (CreditCardPurchase $p) => $this->summary($p, $today))
+            ->filter(fn (array $s) => $s['remaining'] > 0 || $s['installments_detail']->contains(
+                fn (array $i) => $i['due']->gte($today)
+            ))
             ->groupBy('third_party_name')
             ->map(fn (Collection $purchases, string $name) => [
                 'name' => $name,
@@ -124,14 +201,31 @@ class ThirdPartyPurchases
             ->values();
     }
 
-    private function summary(CreditCardPurchase $purchase, Carbon $currentMonth): array
+    /**
+     * Parcelas pendentes de todas as compras, para o aviso no topo do painel:
+     * "Vanilda: parcela 3/10 de R$ 506,00 pendente desde 01/02".
+     */
+    public function pendingAlerts(Collection $ledger): Collection
     {
-        $schedule = collect($this->projection->installmentSchedule($purchase));
-        $received = round((float) $purchase->reimbursements_sum_amount, 2);
-        $installment = $purchase->installmentAmount();
-        $total = round((float) $purchase->total_amount, 2);
+        return $ledger->flatMap(fn (array $person) => $person['purchases']->flatMap(
+            fn (array $purchase) => $purchase['installments_detail']
+                ->where('status', self::STATUS_PENDING)
+                ->map(fn (array $i) => [
+                    'name' => $person['name'],
+                    'description' => $purchase['description'],
+                    'installment' => $i['installment'],
+                    'installments' => $purchase['installments'],
+                    'missing' => $i['missing'],
+                    'since' => $i['due'],
+                ])
+        ))->sortBy(fn (array $a) => $a['since']->toDateString())->values();
+    }
 
-        $dueSoFar = round($schedule->filter(fn (array $o) => $o['month']->lte($currentMonth))->count() * $installment, 2);
+    private function summary(CreditCardPurchase $purchase, Carbon $today): array
+    {
+        $installments = $this->installments($purchase, $today);
+        $received = round((float) $purchase->reimbursements_sum_amount, 2);
+        $total = round((float) $purchase->total_amount, 2);
 
         return [
             'id' => $purchase->id,
@@ -139,25 +233,15 @@ class ThirdPartyPurchases
             'description' => $purchase->description,
             'card' => $purchase->creditCard->name,
             'expect_reimbursement' => (bool) $purchase->expect_reimbursement,
+            'keep_pending_in_projection' => (bool) $purchase->keep_pending_in_projection,
             'installments' => (int) $purchase->installments,
-            'installment_amount' => $installment,
+            'installment_amount' => $purchase->installmentAmount(),
             'total' => $total,
             'received' => $received,
             'remaining' => round(max(0, $total - $received), 2),
-            'covered_installments' => min((int) $purchase->installments, (int) floor(($received + 0.005) / $installment)),
-            'advanced' => round(max(0, $received - $dueSoFar), 2),
-            'overdue' => round(max(0, $dueSoFar - $received), 2),
-            'last_month' => $schedule->last()['month'] ?? $currentMonth,
-            'upcoming' => $schedule
-                ->filter(fn (array $o) => $o['month']->gt($currentMonth))
-                ->map(fn (array $o) => [
-                    'installment' => $o['installment'],
-                    'month' => $o['month'],
-                    'amount' => $purchase->uncoveredPart($o['installment'], $received),
-                ])
-                ->filter(fn (array $o) => $o['amount'] > 0)
-                ->take(self::UPCOMING)
-                ->values(),
+            'advanced' => round($installments->where('status', self::STATUS_ADVANCED)->sum('amount'), 2),
+            'pending' => round($installments->where('status', self::STATUS_PENDING)->sum('missing'), 2),
+            'installments_detail' => $installments,
         ];
     }
 
@@ -167,7 +251,19 @@ class ThirdPartyPurchases
             ->with('creditCard')
             ->withSum('reimbursements', 'amount')
             ->orderBy('purchased_at')
+            ->orderBy('id')
             ->get();
+    }
+
+    /**
+     * O nome de quem mandou, como o Pluggy põe na descrição
+     * ("Transferência Recebida|Vanilda da Silva de Azevedo"). Sem ele, null.
+     */
+    private function payerName(string $description): ?string
+    {
+        $name = trim((string) strstr($description, '|'), "| \t");
+
+        return $name === '' ? null : $name;
     }
 
     /** Ainda há o que devolver, e o crédito cabe no que falta e na janela da compra. */

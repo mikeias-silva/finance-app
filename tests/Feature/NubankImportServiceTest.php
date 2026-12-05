@@ -342,6 +342,49 @@ class NubankImportServiceTest extends TestCase
         $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1', 'kind' => VariableIncome::KIND_INCOME]);
     }
 
+    public function test_a_pix_from_the_owner_that_is_not_whole_installments_is_income(): void
+    {
+        // A pessoa também manda Pix por outros motivos.
+        $this->givenASalaryOf(5000.00);
+        $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23');
+        $this->fakePluggy([$this->transaction('tx-1', 200.00, 'Transferência Recebida|Vanilda Da Silva De Azevedo')]);
+
+        $this->import();
+
+        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1', 'kind' => VariableIncome::KIND_INCOME]);
+        $this->assertSame(0, PurchaseReimbursement::count());
+    }
+
+    public function test_whole_installments_from_someone_else_are_income(): void
+    {
+        $this->givenASalaryOf(5000.00);
+        $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23');
+        $this->fakePluggy([$this->transaction('tx-1', 506.00, 'Transferência Recebida|MARIA DE SOUZA')]);
+
+        $this->import();
+
+        $this->assertDatabaseHas('variable_incomes', ['identifier' => 'pluggy:tx-1', 'kind' => VariableIncome::KIND_INCOME]);
+    }
+
+    public function test_with_two_purchases_of_the_same_person_the_oldest_gets_the_return(): void
+    {
+        $this->givenASalaryOf(5000.00);
+        $oldest = $this->givenAThirdPartyPurchase(purchasedAt: '2026-08-23');
+        CreditCardPurchase::create([
+            'credit_card_id' => $oldest->credit_card_id,
+            'description' => 'OUTRA COMPRA',
+            'total_amount' => 1012.00,
+            'installments' => 2,
+            'purchased_at' => '2026-08-30',
+            'third_party_name' => 'Vanilda',
+        ]);
+        $this->fakePluggy([$this->transaction('tx-1', 506.00, 'Transferência Recebida|Vanilda da Silva de Azevedo')]);
+
+        $this->import();
+
+        $this->assertSame($oldest->id, PurchaseReimbursement::sole()->credit_card_purchase_id);
+    }
+
     public function test_a_transfer_from_an_own_tracked_account_is_neither_income_nor_expense(): void
     {
         $this->givenASalaryOf(5000.00);

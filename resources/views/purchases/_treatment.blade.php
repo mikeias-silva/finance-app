@@ -45,6 +45,15 @@
             <span class="d-block text-muted small">As parcelas ainda não devolvidas entram como entrada prevista no mês de cada fatura. Desmarcado, aparecem só como "a receber".</span>
         </label>
     </div>
+
+    <div class="form-check mt-2">
+        <input class="form-check-input" type="checkbox" value="1" id="keep_pending_in_projection" name="keep_pending_in_projection"
+               @checked(old('keep_pending_in_projection', $purchase?->keep_pending_in_projection ?? false))>
+        <label class="form-check-label" for="keep_pending_in_projection">
+            Manter pendentes na projeção
+            <span class="d-block text-muted small">Parcela pendente é a que já venceu sem a devolução chegar. Por padrão ela sai da projeção, para o saldo não contar com dinheiro que não veio.</span>
+        </label>
+    </div>
 </div>
 
 @push('scripts')

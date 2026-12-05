@@ -410,7 +410,12 @@ class ProjectionService
                     continue;
                 }
 
-                $schedule[] = ['installment' => count($schedule) + 1, 'month' => $bill['payment_month']];
+                $schedule[] = [
+                    'installment' => count($schedule) + 1,
+                    'month' => $bill['payment_month'],
+                    'closing' => $bill['closing'],
+                    'due' => $bill['due'],
+                ];
 
                 if (count($schedule) === $installments) {
                     break;
@@ -423,28 +428,62 @@ class ProjectionService
         $skipMonths = $card->billing_skip_months ?? [];
 
         for ($n = 0; $n < $installments; $n++) {
-            $schedule[] = [
-                'installment' => $n + 1,
-                'month' => $this->resolvePaymentMonth($purchaseDate->copy()->addMonths($n), $card, $skipMonths),
-            ];
+            $month = $this->resolvePaymentMonth($purchaseDate->copy()->addMonths($n), $card, $skipMonths);
+            $schedule[] = ['installment' => $n + 1, 'month' => $month] + $this->billDates($card, $month);
         }
 
         return $schedule;
     }
 
     /**
+     * Fechamento e vencimento da fatura paga no mês, pelas regras atuais do
+     * cartão: vencimento antes do fechamento significa fatura fechada no mês
+     * anterior. Sem dia de vencimento, a fatura vence no fechamento.
+     */
+    private function billDates(CreditCard $card, Carbon $paymentMonth): array
+    {
+        $closingDay = (int) $card->closing_day;
+        $dueDay = $card->due_day;
+
+        $closing = ($dueDay !== null && $dueDay < $closingDay)
+            ? self::dayOf($paymentMonth->copy()->subMonthNoOverflow(), $closingDay)
+            : self::dayOf($paymentMonth, $closingDay);
+
+        return [
+            'closing' => $closing,
+            'due' => $dueDay === null ? $closing->copy() : self::dayOf($paymentMonth, (int) $dueDay),
+        ];
+    }
+
+    /** O dia do mês, sem transbordar: dia 31 em fevereiro é o último dia dele. */
+    private static function dayOf(Carbon $month, int $day): Carbon
+    {
+        $first = $month->copy()->startOfMonth();
+
+        return $first->day(min($day, $first->daysInMonth));
+    }
+
+    /**
      * Parcelas de terceiro do mês que o reembolso ainda não cobriu. Os reembolsos
      * cobrem as parcelas em ordem: R$ 1.012 numa compra de R$ 506 por mês quita a
      * 1ª e a 2ª, e a 3ª em diante segue a receber.
+     *
+     * Entra como entrada prevista quando a compra conta com a devolução. A
+     * parcela pendente — a fatura venceu e o dinheiro não veio — sai, para o
+     * saldo projetado não contar com ele, a não ser que a compra peça para mantê-la.
      */
     private function receivablesIn(Collection $cardExpenses, Collection $purchases): Collection
     {
         $byId = $purchases->keyBy('id');
+        $today = Carbon::today();
 
         return $cardExpenses
             ->filter(fn (array $e) => $e['third_party_name'] !== null)
-            ->map(function (array $e) use ($byId) {
+            ->map(function (array $e) use ($byId, $today) {
                 $purchase = $byId[$e['purchase_id']];
+                $due = collect($this->installmentSchedule($purchase))
+                    ->firstWhere('installment', $e['current_installment'])['due'] ?? null;
+                $pending = $due !== null && $due->lt($today);
 
                 return [
                     'purchase_id' => $e['purchase_id'],
@@ -453,7 +492,9 @@ class ProjectionService
                     'installment' => $e['current_installment'],
                     'installments' => $e['installments'],
                     'amount' => $purchase->uncoveredPart($e['current_installment'], (float) $purchase->reimbursements_sum_amount),
-                    'counted' => (bool) $purchase->expect_reimbursement,
+                    'pending' => $pending,
+                    'counted' => $purchase->expect_reimbursement
+                        && (! $pending || $purchase->keep_pending_in_projection),
                 ];
             })
             ->filter(fn (array $r) => $r['amount'] > 0)
@@ -533,7 +574,11 @@ class ProjectionService
                 : $cursor->copy()->startOfMonth();
 
             if (! in_array($paymentMonth->format('Y-m'), $skip, true)) {
-                $cycles[] = ['closing' => $closing, 'payment_month' => $paymentMonth];
+                $cycles[] = [
+                    'closing' => $closing,
+                    'payment_month' => $paymentMonth,
+                    'due' => $dueDay === null ? $closing->copy() : self::dayOf($paymentMonth, $dueDay),
+                ];
             }
 
             $cursor->addMonthNoOverflow();

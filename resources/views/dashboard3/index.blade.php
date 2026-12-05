@@ -16,6 +16,21 @@
 
     @include('partials.nubank-import-result')
 
+    @if($thirdPartyAlerts->isNotEmpty())
+        <div class="d3-alert" role="alert">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+            <ul>
+                @foreach($thirdPartyAlerts as $alert)
+                    <li>
+                        {{ $alert['name'] }}: parcela {{ $alert['installment'] }}/{{ $alert['installments'] }}
+                        de <x-money :value="$alert['missing']" /> pendente desde {{ $alert['since']->format('d/m') }}
+                        <span class="d3-muted">({{ $alert['description'] }})</span>
+                    </li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
     <section class="d3-stage" aria-label="Evolução do saldo em conta">
         <div class="d3-bar">
             <ul class="d3-legend" aria-label="Legenda do saldo">

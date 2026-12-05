@@ -178,7 +178,27 @@
 
     /* ── Terceiros ── */
     .d3-third-name { margin-top: 18px; }
-    .d3-third-next { white-space: nowrap; }
+    .d3-third-purchase { padding: 14px 0; border-top: 1px solid var(--d3-hair); margin-top: 12px; }
+    .d3-third-purchase .d3-box-values { margin-top: 8px; }
+    .d3-third-installments { list-style: none; padding: 0; margin: 10px 0 0; font-size: .875rem; }
+    .d3-third-row { display: grid; grid-template-columns: 3.2rem 6.5rem minmax(0, 1fr) auto 11rem; align-items: center; gap: 4px 14px; padding: 6px 0; border-top: 1px solid var(--d3-hair); }
+    .d3-third-n { font-variant-numeric: tabular-nums; color: var(--d3-muted); }
+    .d3-third-when { color: var(--d3-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .d3-third-amount { text-align: right; font-variant-numeric: tabular-nums; }
+    .d3-third-action { text-align: right; }
+    .d3-status { display: inline-block; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; text-align: center; }
+    .d3-status.is-confirmed { color: var(--d3-up-text); }
+    .d3-status.is-advanced { color: var(--d3-up-text); background: var(--d3-free); }
+    .d3-status.is-expected { color: var(--d3-muted); }
+    .d3-status.is-pending { color: var(--d3-down-text); background: color-mix(in srgb, var(--d3-down) 14%, transparent); }
+    .d3-alert { display: flex; gap: 10px; margin: 0 0 18px; padding: 10px 14px; border-radius: 8px; color: var(--d3-warn); border: 1px solid currentColor; background: color-mix(in srgb, var(--d3-warn) 10%, transparent); font-size: .9375rem; }
+    .d3-alert ul { list-style: none; margin: 0; padding: 0; }
+    .d3-alert .d3-muted { font-size: .8125rem; }
+    @media (max-width: 767.98px) {
+        .d3-third-row { grid-template-columns: 3.2rem auto minmax(0, 1fr); }
+        .d3-third-when { grid-column: 1 / -1; }
+        .d3-third-amount, .d3-third-action { text-align: left; }
+    }
 
     /* ── Tabela ── */
     .d3-table-scroll { overflow-x: auto; margin-top: 10px; }
