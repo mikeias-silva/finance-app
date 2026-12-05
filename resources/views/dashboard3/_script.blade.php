@@ -211,7 +211,9 @@
         const y = (value) => 6 + ((scale.top - value) / (scale.top - scale.bottom)) * (height - 12);
         const zero = y(0);
         const step = list.length > 1 ? x(2) - x(1) : 120;
-        const barWidth = Math.max(3, Math.min(30, step * 0.5));
+        // A coluna segue o mês do gráfico do saldo; a barra ocupa a maior parte
+        // dele para os ciclos não ficarem soltos quando o horizonte é curto.
+        const barWidth = Math.max(3, Math.min(96, step * 0.6));
 
         flow.setAttribute('viewBox', `0 0 ${width} ${height}`);
         flow.replaceChildren();
