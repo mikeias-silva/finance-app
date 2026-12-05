@@ -224,7 +224,8 @@
     @media (max-width: 767.98px) {
         .d3-third-row { grid-template-columns: 3.2rem auto minmax(0, 1fr); }
         .d3-third-when { grid-column: 1 / -1; }
-        .d3-third-amount, .d3-third-action { text-align: left; }
+        .d3-third-amount { grid-column: 1 / 3; text-align: left; white-space: nowrap; }
+        .d3-third-action { grid-column: 3; text-align: right; }
     }
 
     /* ── Tabela ── */
