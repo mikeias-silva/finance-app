@@ -101,6 +101,9 @@
         return cycles.slice(0, months);
     }
 
+    /** Distância máxima, em px, entre um ciclo e o seguinte nos dois gráficos. */
+    const MAX_MONTH_STEP = 110;
+
     /* ── Gráfico do saldo ── */
     function drawTide() {
         const width = plots.clientWidth;
@@ -111,15 +114,20 @@
         const values = [anchor.value, ...list.map((c) => c.accumulated)];
         const { top, bottom, ticks } = niceScale(Math.min(0, ...values), Math.max(0, ...values));
 
-        const plotWidth = width - pad.left - pad.right;
-        const x = (i) => pad.left + (i / (values.length - 1)) * plotWidth;
+        // Os ciclos não se espalham pela tela toda: num horizonte curto, a régua
+        // de meses fica com um passo máximo e o conjunto vai para o centro.
+        const room = width - pad.left - pad.right;
+        const plotWidth = Math.min(room, MAX_MONTH_STEP * (values.length - 1));
+        const start = pad.left + (room - plotWidth) / 2;
+        const x = (i) => start + (i / (values.length - 1)) * plotWidth;
+        const edge = { left: start, right: start + plotWidth };
         const y = (value) => pad.top + ((top - value) / (top - bottom)) * (height - pad.top - pad.bottom);
         const zero = y(0);
         const points = values.map((value, i) => ({ x: x(i), y: y(value) }));
         const line = monotonePath(points);
         const area = `${line}L${points[points.length - 1].x},${zero}L${points[0].x},${zero}Z`;
 
-        geometry = { x, width, narrow, pad };
+        geometry = { x, width, narrow, pad, edge };
 
         tide.setAttribute('viewBox', `0 0 ${width} ${height}`);
         tide.replaceChildren();
@@ -138,14 +146,14 @@
         svg('stop', { offset: 1, class: 'd3-stop-down', 'stop-opacity': .55 }, downGradient);
 
         ticks.forEach((tick) => {
-            if (tick !== 0) svg('line', { class: 'd3-grid', x1: pad.left, x2: width - pad.right, y1: y(tick), y2: y(tick) }, tide);
-            svg('text', { class: `d3-axis${tick === 0 ? ' is-zero' : ''}`, x: pad.left - 10, y: y(tick) + 4, 'text-anchor': 'end' }, tide, axis(tick));
+            if (tick !== 0) svg('line', { class: 'd3-grid', x1: edge.left, x2: edge.right, y1: y(tick), y2: y(tick) }, tide);
+            svg('text', { class: `d3-axis${tick === 0 ? ' is-zero' : ''}`, x: edge.left - 10, y: y(tick) + 4, 'text-anchor': 'end' }, tide, axis(tick));
         });
 
         const chart = svg('g', { class: revealed ? '' : 'd3-reveal' }, tide);
         svg('path', { d: area, fill: 'url(#d3-up-fill)', 'clip-path': 'url(#d3-above)' }, chart);
         svg('path', { d: area, fill: 'url(#d3-down-fill)', 'clip-path': 'url(#d3-below)' }, chart);
-        svg('line', { class: 'd3-zero', x1: pad.left, x2: width - pad.right, y1: zero, y2: zero }, tide);
+        svg('line', { class: 'd3-zero', x1: edge.left, x2: edge.right, y1: zero, y2: zero }, tide);
         svg('path', { d: line, class: 'd3-line-up', 'clip-path': 'url(#d3-above)' }, chart);
         svg('path', { d: line, class: 'd3-line-down', 'clip-path': 'url(#d3-below)' }, chart);
 
@@ -203,7 +211,7 @@
     function drawFlow() {
         const width = plots.clientWidth;
         const height = flow.clientHeight;
-        const { x, pad } = geometry;
+        const { x, edge } = geometry;
         const list = visible();
         const top = Math.max(1, ...list.map((c) => c.income));
         const low = Math.max(1, ...list.map((c) => c.expenses));
@@ -211,16 +219,14 @@
         const y = (value) => 6 + ((scale.top - value) / (scale.top - scale.bottom)) * (height - 12);
         const zero = y(0);
         const step = list.length > 1 ? x(2) - x(1) : 120;
-        // A coluna segue o mês do gráfico do saldo; a barra ocupa a maior parte
-        // dele para os ciclos não ficarem soltos quando o horizonte é curto.
-        const barWidth = Math.max(3, Math.min(96, step * 0.6));
+        const barWidth = Math.max(3, Math.min(30, step * 0.5));
 
         flow.setAttribute('viewBox', `0 0 ${width} ${height}`);
         flow.replaceChildren();
 
         scale.ticks.forEach((tick) => {
-            if (tick !== 0) svg('line', { class: 'd3-grid', x1: pad.left, x2: width - pad.right, y1: y(tick), y2: y(tick) }, flow);
-            svg('text', { class: `d3-axis${tick === 0 ? ' is-zero' : ''}`, x: pad.left - 10, y: y(tick) + 4, 'text-anchor': 'end' }, flow, axis(tick));
+            if (tick !== 0) svg('line', { class: 'd3-grid', x1: edge.left, x2: edge.right, y1: y(tick), y2: y(tick) }, flow);
+            svg('text', { class: `d3-axis${tick === 0 ? ' is-zero' : ''}`, x: edge.left - 10, y: y(tick) + 4, 'text-anchor': 'end' }, flow, axis(tick));
         });
 
         svg('rect', { class: 'd3-col is-sel', x: x(selected + 1) - step / 2, y: 0, width: step, height, rx: 6 }, flow).style.opacity = .7;
@@ -250,7 +256,7 @@
             });
         });
 
-        svg('line', { class: 'd3-zero', x1: pad.left, x2: width - pad.right, y1: zero, y2: zero }, flow);
+        svg('line', { class: 'd3-zero', x1: edge.left, x2: edge.right, y1: zero, y2: zero }, flow);
     }
 
     /* As saídas de um ciclo na ordem fixa das séries, somando "Outras faturas". */
